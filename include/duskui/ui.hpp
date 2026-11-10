@@ -24,6 +24,7 @@ struct ButtonTag {};
 struct LabelTag {};
 struct InputTag {};
 struct ComboTag {};
+struct ImageTag {};
 struct StyleTag {};
 struct ResourceTag {};
 using ViewId = Handle<ViewTag>;
@@ -33,6 +34,7 @@ using ButtonId = Handle<ButtonTag>;
 using LabelId = Handle<LabelTag>;
 using InputId = Handle<InputTag>;
 using ComboId = Handle<ComboTag>;
+using ImageId = Handle<ImageTag>;
 using StyleId = Handle<StyleTag>;
 using ResourceId = Handle<ResourceTag>;
 
@@ -108,7 +110,14 @@ template <class T> struct Result {
 };
 enum class Alignment : uint8_t { Start, Center, End };
 enum class LayoutMode : uint8_t { Absolute };
-enum class ComponentType : uint8_t { Container, Button, Combo, Label, Input };
+enum class ComponentType : uint8_t {
+  Container,
+  Button,
+  Combo,
+  Label,
+  Input,
+  Image
+};
 enum class Layer : uint8_t { Inner, Outer };
 struct Insets {
   int32_t top = 0, bottom = 0, left = 0, right = 0;
@@ -181,6 +190,10 @@ struct Style {
 struct Resource {
   TextureId texture = INVALID_TEXTURE_ID;
   Rect source{};
+};
+struct Image {
+  ResourceId resource{};
+  ElementId placement{};
 };
 struct Button {
   std::string text;
@@ -260,6 +273,7 @@ public:
   LabelId createLabel(std::string text);
   InputId createInput(std::string placeholder = {});
   ComboId createCombo(std::vector<std::string> items, uint32_t actionId = 0);
+  ImageId createImage(ResourceId resource);
   StyleId createStyle(Style style = {});
   ResourceId createResource(TextureId texture, Rect source);
   bool setStyle(StyleId, Style);
@@ -290,6 +304,10 @@ public:
   Result<ElementId> addCombo(ContainerId parent, ComboId child, Layer l,
                              Placement p) {
     return add(parent, componentRef(ComponentType::Combo, child), l, p);
+  }
+  Result<ElementId> addImage(ContainerId parent, ImageId child, Layer l,
+                             Placement p) {
+    return add(parent, componentRef(ComponentType::Image, child), l, p);
   }
   bool remove(ElementId id);
   bool destroyContainer(ContainerId id);
@@ -327,6 +345,7 @@ public:
     return containers_.tryGet(id);
   }
   const Button *button(ButtonId id) const { return buttons_.tryGet(id); }
+  const Image *image(ImageId id) const { return images_.tryGet(id); }
   const Input *input(InputId id) const { return inputs_.tryGet(id); }
   uint64_t layoutPasses() const { return layoutPasses_; }
   void forceLayout() {
@@ -364,6 +383,7 @@ private:
   ComponentPool<Label, LabelTag> labels_;
   ComponentPool<Input, InputTag> inputs_;
   ComponentPool<Combo, ComboTag> combos_;
+  ComponentPool<Image, ImageTag> images_;
   ComponentPool<Style, StyleTag> styles_;
   ComponentPool<Resource, ResourceTag> resources_;
   ViewId active_{};

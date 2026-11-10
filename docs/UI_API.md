@@ -27,6 +27,8 @@ ui.submitRenderCommands(renderer, frame, target, renderer.textures());
 
 DuskGPU's `Renderer::drawRect`, `drawTexture`, and `drawTextGlyphs` submit the ordered commands. `Target::scissor` implements the clip stack. Call `TextManager::loadFont` and `createAtlas` before submitting text commands. The application owns DuskGPU, the SDL window, events, and rendering schedule; it must keep GPU resources alive while UI resources refer to their texture IDs.
 
+Use `createResource(textureId, source)` to reference a GPU texture, then `createImage(resource)` and `addImage(parent, image, layer, placement)` to place it as a visual element. An image draws the texture within its placement and does not create a container, intercept pointer hits, or join keyboard focus. The resource can be shared by multiple images. Removing an image placement destroys the image component, while the resource remains available.
+
 ## Geometry and ownership
 
 The active view's root fills the logical viewport. A nested container uses its placement width and height; `setContainerSize` updates both the container and its placement. Inner children align within the content rectangle, move with scrolling, and clip to content. Outer children align within the outer rectangle, render after inner children, and keep the ancestor clip. Offsets use leading or trailing edges; Center ignores the offset. Layout is absolute and uses floating point logical coordinates. Submission scales geometry and scissor rectangles to the target pixel dimensions. DuskGPU's glyph atlas remains at its chosen font pixel size, so choose a font size appropriate for the target display density.
@@ -49,4 +51,4 @@ The combo control currently cycles through its choices on activation. It does no
 
 ## Demos
 
-Build with `cmake -S . -B build -G Ninja` and `cmake --build build`. Run from any working directory; asset and shader paths are compiled into the demos. The targets are `duskui_basic_window`, `duskui_scrollable_inventory`, `duskui_multiple_views`, `duskui_alignment_gallery`, and `duskui_input_demo`. The default `duskui_demo` runs BasicWindow. The demos require a working SDL3 GPU backend. MultipleViews uses Start to switch to Gameplay and M to return. Run core and DuskGPU tests with `ctest --test-dir build --output-on-failure`.
+Build with `cmake -S . -B build -G Ninja` and `cmake --build build`. Run from any working directory; asset and shader paths are compiled into the demos. The targets are `duskui_basic_window`, `duskui_scrollable_inventory`, `duskui_multiple_views`, `duskui_alignment_gallery`, and `duskui_input_demo`. The default `duskui_demo` runs BasicWindow. The demos require a working SDL3 GPU backend. The window demos open their example window from the centered MainMenu button; the top-left Gameplay button switches views, and the top-right Main Menu button returns. Run core and DuskGPU tests with `ctest --test-dir build --output-on-failure`.

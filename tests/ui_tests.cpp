@@ -522,6 +522,37 @@ static void disabledButtonTests() {
                      command.grayscale;
   assert(grayNineSlice);
 }
+static void imageElementTests() {
+  UIContext ui;
+  auto root = ui.rootContainer(ui.createView("image"));
+  ui.setViewport(400, 300);
+  auto resource = ui.createResource(1, {2, 3, 10, 20});
+  assert(!ui.createImage({}).valid());
+  auto image = ui.createImage(resource);
+  assert(image.valid());
+  auto placed =
+      ui.addImage(root, image, Layer::Inner,
+                  {0, 0, 40, 60, Alignment::Center, Alignment::Center});
+  assert(placed);
+  assert(!ui.addImage(root, image, Layer::Inner, {0, 0, 40, 60}));
+  ui.buildRenderCommands();
+  const auto *element = ui.element(placed.value);
+  assert(element && element->component.type == ComponentType::Image);
+  assert(near(element->rect.x, 180) && near(element->rect.y, 120));
+  bool rendered = false;
+  for (const auto &command : ui.commands())
+    rendered |= command.type == CommandType::DrawSprite &&
+                command.resource == resource && near(command.rect.x, 180) &&
+                near(command.rect.y, 120);
+  assert(rendered);
+  assert(!ui.hitTest(200, 150).valid());
+  ui.setViewport(600, 500);
+  ui.update();
+  assert(near(ui.element(placed.value)->rect.x, 280) &&
+         near(ui.element(placed.value)->rect.y, 220));
+  assert(ui.remove(placed.value));
+  assert(!ui.image(image));
+}
 int main() {
   poolTests();
   hierarchyAndLayout();
@@ -534,5 +565,6 @@ int main() {
   dragTests();
   inputTests();
   disabledButtonTests();
+  imageElementTests();
   std::cout << "DuskUI core tests passed\n";
 }

@@ -195,6 +195,11 @@ ComboId UIContext::createCombo(std::vector<std::string> s, uint32_t a) {
   c.actionId = a;
   return combos_.create(std::move(c));
 }
+ImageId UIContext::createImage(ResourceId resource) {
+  if (!resources_.contains(resource))
+    return {};
+  return images_.create(Image{resource});
+}
 StyleId UIContext::createStyle(Style s) { return styles_.create(std::move(s)); }
 ResourceId UIContext::createResource(TextureId id, Rect source) {
   return resources_.create(Resource{id, source});
@@ -219,6 +224,8 @@ bool UIContext::valid(ComponentRef r) const {
     return inputs_.contains({r.index, r.generation});
   case ComponentType::Combo:
     return combos_.contains({r.index, r.generation});
+  case ComponentType::Image:
+    return images_.contains({r.index, r.generation});
   }
   return false;
 }
@@ -244,6 +251,10 @@ ElementId UIContext::attached(ComponentRef r) const {
     auto *p = combos_.tryGet({r.index, r.generation});
     return p ? p->placement : ElementId{};
   }
+  case ComponentType::Image: {
+    auto *p = images_.tryGet({r.index, r.generation});
+    return p ? p->placement : ElementId{};
+  }
   }
   return {};
 }
@@ -263,6 +274,9 @@ void UIContext::setAttached(ComponentRef r, ElementId e) {
     break;
   case ComponentType::Combo:
     combos_.tryGet({r.index, r.generation})->placement = e;
+    break;
+  case ComponentType::Image:
+    images_.tryGet({r.index, r.generation})->placement = e;
     break;
   }
 }
@@ -366,6 +380,9 @@ void UIContext::destroyComponent(ComponentRef r) {
     break;
   case ComponentType::Combo:
     combos_.destroy({r.index, r.generation});
+    break;
+  case ComponentType::Image:
+    images_.destroy({r.index, r.generation});
     break;
   }
 }
@@ -780,6 +797,17 @@ void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
         }
         continue;
       }
+      if (ref.type == ComponentType::Image) {
+        auto *image = images_.tryGet({ref.index, ref.generation});
+        if (image) {
+          Command cmd;
+          cmd.type = CommandType::DrawSprite;
+          cmd.rect = r;
+          cmd.resource = image->resource;
+          commands_.push_back(std::move(cmd));
+        }
+        continue;
+      }
       StyleId sid{};
       std::string value;
       bool hovered = eid == hovered_, pressed = eid == captured_,
@@ -1058,6 +1086,7 @@ ElementId UIContext::hitContainer(ContainerId id, float x, float y,
         if (nested && nested->hitBackground && inside(e->rect, x, y))
           return eid;
       } else if (e->component.type != ComponentType::Label &&
+                 e->component.type != ComponentType::Image &&
                  inside(e->rect, x, y))
         return eid;
     }
@@ -1521,7 +1550,8 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
               if (e->component.type == ComponentType::Container)
                 self(self, {e->component.index, e->component.generation},
                      depth + 1);
-              else if (e->component.type != ComponentType::Label)
+              else if (e->component.type != ComponentType::Label &&
+                       e->component.type != ComponentType::Image)
                 focusables.push_back(layer == Layer::Inner
                                          ? c->innerElements[i]
                                          : c->outerElements[i]);

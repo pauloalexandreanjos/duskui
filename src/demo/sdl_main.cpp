@@ -20,6 +20,7 @@ struct App {
   ViewId menu{}, game{};
   ElementId windowPlacement{};
   ResourceId skin{};
+  StyleId buttonStyle{};
   bool init() {
     if (!gpu.init(1000, 700,
                   std::string(DUSKUI_ASSET_ROOT) + "/external/duskgpu/shaders"))
@@ -27,13 +28,16 @@ struct App {
     auto &renderer = gpu.renderer();
     auto font = renderer.texts().loadFont(
         "ui",
-        std::string(DUSKUI_ASSET_ROOT) +
-            "/external/duskgpu/assets/AvQest.ttf",
+        std::string(DUSKUI_ASSET_ROOT) + "/external/duskgpu/assets/AvQest.ttf",
         22);
     if (font == INVALID_FONT || !renderer.texts().createAtlas(font))
       return false;
     renderer.textures().load("skin", std::string(DUSKUI_ASSET_ROOT) +
                                          "/assets/window_skin.png");
+    if (DUSKUI_SCENARIO <= 2)
+      renderer.textures().load("gameplay-image",
+                               std::string(DUSKUI_ASSET_ROOT) +
+                                   "/assets/image.png");
     if (!renderer.textures().execute())
       return false;
     auto tex = renderer.textures().getId("skin");
@@ -42,14 +46,26 @@ struct App {
     ui.setViewport(1000, 700);
     menu = ui.createView("MainMenu");
     game = ui.createView("Gameplay");
-    if (DUSKUI_SCENARIO == 2)
-      setupMultiple();
-    else if (DUSKUI_SCENARIO == 3)
+    Style buttons;
+    buttons.normal = Color(.18f, .23f, .32f, 1);
+    buttons.hover = Color(.34f, .50f, .72f, 1);
+    buttons.pressed = Color(.12f, .30f, .48f, 1);
+    buttons.focused = Color(.25f, .38f, .55f, 1);
+    buttonStyle = ui.createStyle(buttons);
+    if (DUSKUI_SCENARIO == 3)
       setupGallery();
     else if (DUSKUI_SCENARIO == 4)
       setupInput();
-    else if (!setupWindow(DUSKUI_SCENARIO == 1))
-      return false;
+    else {
+      setupNavigation();
+      if (DUSKUI_SCENARIO == 2)
+        setupGameplayPanels();
+      auto image = renderer.textures().findId("gameplay-image");
+      if (!image || !setupGameplayImage(*image)) {
+        SDL_Log("Failed to place gameplay image");
+        return false;
+      }
+    }
     ui.changeView(menu);
     return true;
   }
@@ -75,8 +91,9 @@ struct App {
               float y, float w = 110, float h = 34, Layer l = Layer::Outer,
               Alignment ax = Alignment::Start,
               Alignment ay = Alignment::Start) {
-    ui.addButton(c, ui.createButton(std::move(text), action), l,
-                 {x, y, w, h, ax, ay});
+    auto id = ui.createButton(std::move(text), action);
+    ui.setButtonStyle(id, buttonStyle);
+    ui.addButton(c, id, l, {x, y, w, h, ax, ay});
   }
   bool setupWindow(bool scroll) {
     auto root = ui.rootContainer(menu);
@@ -123,12 +140,18 @@ struct App {
     }
     return true;
   }
-  void setupMultiple() {
+  void setupNavigation() {
     auto root = ui.rootContainer(menu);
-    label(root, "Main Menu - press Start", 80, 70, 600, 40);
-    button(root, "Start", 10, 80, 140, 150, 48, Layer::Inner);
+    button(root, "Open Example Window", 11, 0, 0, 240, 52, Layer::Inner,
+           Alignment::Center, Alignment::Center);
+    button(root, "Gameplay", 10, 16, 16, 150, 44, Layer::Outer);
     auto gameplay = ui.rootContainer(game);
-    label(gameplay, "Gameplay - press M to return", 30, 25, 600, 40);
+    label(gameplay, "Gameplay", 30, 25, 300, 40);
+    button(gameplay, "Main Menu", 12, 16, 16, 150, 44, Layer::Outer,
+           Alignment::End);
+  }
+  void setupGameplayPanels() {
+    auto gameplay = ui.rootContainer(game);
     for (int i = 0; i < 3; ++i) {
       auto panel = ui.createContainer(230, 180);
       ui.setContainerStyle(panel,
@@ -137,6 +160,15 @@ struct App {
       label(panel, "HUD panel " + std::to_string(i + 1), 15, 20, 180, 25);
       button(panel, "Action", 20 + i, 15, 70, 110, 36, Layer::Inner);
     }
+  }
+  bool setupGameplayImage(TextureId textureId) {
+    auto &texture = gpu.renderer().textures().access(textureId);
+    float width = float(texture.getWidth());
+    float height = float(texture.getHeight());
+    auto image = ui.createImage(ui.createResource(textureId, {}));
+    return bool(ui.addImage(
+        ui.rootContainer(game), image, Layer::Inner,
+        {0, 0, width, height, Alignment::Center, Alignment::Center}));
   }
   void setupGallery() {
     auto root = ui.rootContainer(menu);
@@ -170,6 +202,11 @@ struct App {
             windowPlacement = {};
         } else if (e.actionId == 10)
           ui.changeView(game);
+        else if (e.actionId == 11) {
+          if (!windowPlacement.valid())
+            setupWindow(DUSKUI_SCENARIO == 1);
+        } else if (e.actionId == 12)
+          ui.changeView(menu);
         else
           SDL_Log("Action %u", e.actionId);
       } else if (e.type == UIEventType::ValueChanged)
@@ -189,11 +226,6 @@ SDL_AppResult SDL_AppEvent(void *state, SDL_Event *event) {
   auto &app = *static_cast<App *>(state);
   if (event->type == SDL_EVENT_QUIT)
     return SDL_APP_SUCCESS;
-  if (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_M &&
-      DUSKUI_SCENARIO == 2) {
-    app.ui.changeView(app.menu);
-    return SDL_APP_CONTINUE;
-  }
   if (event->type == SDL_EVENT_WINDOW_RESIZED) {
     app.ui.setViewport(float(event->window.data1), float(event->window.data2));
   }
