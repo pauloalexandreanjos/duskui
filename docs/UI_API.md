@@ -1,0 +1,48 @@
+# DuskUI API and integration
+
+`DuskUI::UI` is a C++20 static library. Include `<duskui/ui.hpp>` and link the CMake target. The library stores views, containers, elements, controls, styles, and resources in typed generational pools. Only handles survive pool mutations. `tryGet` inside a pool yields a short lived pointer; `UIContext::element`, `container`, `button`, and `input` yield read only inspection pointers with the same lifetime rule.
+
+## Frame loop
+
+```cpp
+dusk::ui::UIContext ui;
+auto view = ui.createView("MainMenu");
+auto root = ui.rootContainer(view);
+auto window = ui.createContainer(640, 480);
+ui.addInnerContainer(root, window, {10, 10, 640, 480});
+ui.setMargins(window, {.top=40, .bottom=56, .left=16, .right=16});
+ui.setResizable(window, true);
+ui.setScrollable(window, true);
+
+// For each SDL event:
+ui.processEvent(event, sdlWindow);
+for (const auto& action : ui.drainEvents()) { /* game action */ }
+
+// Inside an active DuskGPU Target pass:
+ui.setViewport(logicalWidth, logicalHeight);
+ui.update();
+ui.buildRenderCommands();
+ui.submitRenderCommands(renderer, frame, target, renderer.textures());
+```
+
+DuskGPU's `Renderer::drawRect`, `drawTexture`, and `drawTextGlyphs` submit the ordered commands. `Target::scissor` implements the clip stack. Call `TextManager::loadFont` and `createAtlas` before submitting text commands. The application owns DuskGPU, the SDL window, events, and rendering schedule; it must keep GPU resources alive while UI resources refer to their texture IDs.
+
+## Geometry and ownership
+
+The active view's root fills the logical viewport. A nested container uses its placement width and height; `setContainerSize` updates both the container and its placement. Inner children align within the content rectangle, move with scrolling, and clip to content. Outer children align within the outer rectangle, render after inner children, and keep the ancestor clip. Offsets use leading or trailing edges; Center ignores the offset. Layout is absolute and uses floating point logical coordinates. Submission scales geometry and scissor rectangles to the target pixel dimensions. DuskGPU's glyph atlas remains at its chosen font pixel size, so choose a font size appropriate for the target display density.
+
+Each component can be attached once. An element owns its attached component. Removing an element cascades through nested containers and their controls. A view owns its root and is destroyed with it. Unattached components are owned by the context until context destruction; attach them promptly. An attached root cannot be destroyed directly; use `destroyView`. Each container has separate ordered buffers of 16 inner and 16 outer elements. `add` returns `Error::Capacity` on overflow. No child is dropped silently.
+
+Content extents include negative child coordinates. Scroll offsets range from the negative minimum coordinate to the positive overflow, and nested wheel events propagate to ancestors when a child reaches a limit. Empty intersections draw and hit nothing. A background only participates in hit testing after `setHitBackground(id, true)`.
+
+Interactive resize works on edges and corners within six logical pixels. `setSizeLimits` sets constraints; `setContainerSize` works whether or not interactive resizing is enabled. `setDraggable(id, true)` lets a container move when its drag handle is pressed. By default, the handle spans the top margin, or the first 32 logical pixels when the top margin is zero. `setDragRegion(id, {x, y, width, height})` defines a region relative to the outer rectangle; zero width fills the remaining width and zero height selects the default height. Resize grips take precedence over dragging, while buttons and other interactive controls in the handle keep their click behavior. Dragging preserves Start and End alignment; a centered axis becomes Start so it can move freely. The context caches layout until geometry, visibility, or scroll changes. Style and text changes only rebuild visual commands. `forceLayout()` provides a full traversal for comparison or debugging. `layoutPasses()` exposes the traversal count.
+
+## Input and event lifetime
+
+Mouse clicks use capture on press and emit `Click` only when release hits the same element. Tab and Shift+Tab traverse enabled visible controls. Enter and Space activate focused buttons and combos. Inputs receive SDL text input separately from keydown, support UTF-8 cursor movement, selection, deletion, IME composition, and submit on Enter. `drainEvents()` returns and clears queued value, focus, click, submit, and close requests. Event source identifiers are snapshots; validate the component handle before reading live state after removal. Switching views preserves their component state and clears interaction capture/focus.
+
+The combo control currently cycles through its choices on activation. It does not show a popup list. Automatic stack and grid layout, modal layers, and batching are reserved for a later iteration. Command order and clipping take priority over batching. Immutable styles and texture resources can be shared; interactive component state cannot.
+
+## Demos
+
+Build with `cmake -S . -B build -G Ninja` and `cmake --build build`. Run from any working directory; asset and shader paths are compiled into the demos. The targets are `duskui_basic_window`, `duskui_scrollable_inventory`, `duskui_multiple_views`, `duskui_alignment_gallery`, and `duskui_input_demo`. The default `duskui_demo` runs BasicWindow. The demos require a working SDL3 GPU backend. MultipleViews uses Start to switch to Gameplay and M to return. Run core and DuskGPU tests with `ctest --test-dir build --output-on-failure`.

@@ -1,24 +1,28 @@
-cmake_minimum_required(VERSION 3.10)
-
-project(DuskUI)
-
+cmake_minimum_required(VERSION 3.20)
+project(DuskUI LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_subdirectory(external/duskgpu)
-
 add_library(duskui_ui STATIC src/ui.cpp)
-target_include_directories(duskui_ui
-    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
-    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-
+add_library(DuskUI::UI ALIAS duskui_ui)
+target_include_directories(duskui_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(duskui_ui PUBLIC DuskGPU::DuskGPU)
 
-add_executable(duskui_demo src/demo/sdl_main.cpp)
-target_link_libraries(duskui_demo PRIVATE duskui_ui)
+function(duskui_demo name scenario)
+  add_executable(${name} src/demo/sdl_main.cpp)
+  target_compile_definitions(${name} PRIVATE DUSKUI_SCENARIO=${scenario} DUSKUI_ASSET_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(${name} PRIVATE duskui_ui)
+endfunction()
+duskui_demo(duskui_demo 0)
+duskui_demo(duskui_basic_window 0)
+duskui_demo(duskui_scrollable_inventory 1)
+duskui_demo(duskui_multiple_views 2)
+duskui_demo(duskui_alignment_gallery 3)
+duskui_demo(duskui_input_demo 4)
 
-# add_executable(duskui_builder
-#     examples/builder/main.cpp
-#     examples/builder/project.cpp)
-# target_link_libraries(duskui_builder PRIVATE duskui_ui)
+enable_testing()
+add_executable(duskui_tests tests/ui_tests.cpp)
+target_link_libraries(duskui_tests PRIVATE duskui_ui)
+add_test(NAME duskui_core COMMAND duskui_tests)

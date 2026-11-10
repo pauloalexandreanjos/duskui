@@ -1,0 +1,375 @@
+#include <duskui/ui.hpp>
+#undef NDEBUG
+#include <cassert>
+#include <cmath>
+#include <iostream>
+using namespace dusk;
+using namespace dusk::ui;
+static bool near(float a, float b) { return std::abs(a - b) < .001f; }
+static void poolTests() {
+  ComponentPool<int, ButtonTag> p;
+  auto first = p.create(3);
+  assert(p.contains(first) && *p.tryGet(first) == 3);
+  auto bad = first;
+  bad.generation++;
+  assert(!p.contains(bad));
+  for (int i = 0; i < 1000; ++i)
+    p.create(i);
+  assert(*p.tryGet(first) == 3);
+  assert(p.destroy(first));
+  assert(!p.contains(first));
+  auto reused = p.create(7);
+  assert(reused.index == first.index && reused.generation != first.generation &&
+         !p.destroy(first));
+  assert(!p.contains(ButtonId{UINT32_MAX, 1}));
+}
+static void hierarchyAndLayout() {
+  UIContext ui;
+  auto v = ui.createView("A");
+  auto root = ui.rootContainer(v);
+  auto second = ui.createView("B");
+  auto parent = ui.createContainer(300, 200);
+  auto placed = ui.addInnerContainer(root, parent, {10, 10, 300, 200});
+  assert(placed);
+  ui.setMargins(parent, {20, 0, 15, 0});
+  auto label = ui.createLabel("child");
+  auto child = ui.addLabel(parent, label, Layer::Inner, {5, 5, 20, 20});
+  assert(child);
+  ui.update();
+  auto *e = ui.element(child.value);
+  assert(near(e->rect.x, 30) && near(e->rect.y, 35));
+  Placement center{55, 70, 20, 20, Alignment::Center, Alignment::Center};
+  assert(ui.setPlacement(child.value, center));
+  ui.update();
+  e = ui.element(child.value);
+  assert(near(e->rect.x, 10 + 15 + (285 - 20) * .5f) &&
+         near(e->rect.y, 10 + 20 + (180 - 20) * .5f));
+  Placement end{5, 7, 20, 20, Alignment::End, Alignment::End};
+  ui.setPlacement(child.value, end);
+  ui.update();
+  e = ui.element(child.value);
+  assert(near(e->rect.x, 10 + 15 + 285 - 20 - 5) &&
+         near(e->rect.y, 10 + 20 + 180 - 20 - 7));
+  auto nested = ui.createContainer(30, 30);
+  auto nest = ui.addInnerContainer(parent, nested, {0, 0, 30, 30});
+  assert(nest);
+  auto cycle = ui.addInnerContainer(nested, parent, {0, 0, 20, 20});
+  assert(!cycle);
+  for (int i = 0; i < 14; ++i)
+    assert(ui.addLabel(parent, ui.createLabel("x"), Layer::Inner,
+                       {float(i), 0, 5, 5}));
+  assert(!ui.addLabel(parent, ui.createLabel("overflow"), Layer::Inner,
+                      {0, 0, 5, 5}));
+  assert(ui.remove(child.value));
+  assert(!ui.element(child.value));
+  assert(ui.changeView(second));
+  assert(ui.changeView(v));
+  assert(ui.container(parent));
+  assert(ui.destroyView(second));
+  assert(!ui.rootContainer(second).valid());
+  assert(ui.destroyContainer(parent));
+  assert(!ui.container(parent));
+  assert(!ui.element(nest.value));
+}
+static void scrollAndCommands() {
+  UIContext ui;
+  auto v = ui.createView("scroll");
+  auto root = ui.rootContainer(v);
+  auto c = ui.createContainer(100, 100);
+  ui.addInnerContainer(root, c, {10, 10, 100, 100});
+  ui.setMargins(c, {10, 10, 10, 10});
+  ui.setScrollable(c, true);
+  Style s;
+  s.backgroundType = BackgroundType::SolidColor;
+  s.backgroundColor = Color(.2f, .3f, .4f, .5f);
+  ui.setContainerStyle(c, ui.createStyle(s));
+  auto a = ui.addButton(c, ui.createButton("inner", 1), Layer::Inner,
+                        {-20, 120, 40, 20});
+  auto b = ui.addButton(c, ui.createButton("fixed", 2), Layer::Outer,
+                        {0, 0, 40, 20});
+  assert(a && b);
+  ui.update();
+  auto *cp = ui.container(c);
+  assert(near(cp->scrollMinX, -20) && near(cp->scrollMaxY, 60));
+  float fixedY = ui.element(b.value)->rect.y;
+  assert(ui.setScroll(c, -20, 60));
+  ui.update();
+  assert(near(ui.element(b.value)->rect.y, fixedY));
+  assert(near(ui.element(a.value)->rect.y, 10 + 10 + 120 - 60));
+  auto *inner = ui.element(a.value);
+  assert(inner->clip.h > 0);
+  assert(ui.hitTest(inner->rect.x + 5, inner->rect.y + 5) == a.value);
+  ui.buildRenderCommands();
+  const auto &cmds = ui.commands();
+  int bg = -1, innerText = -1, outerText = -1;
+  int depth = 0;
+  for (size_t i = 0; i < cmds.size(); ++i) {
+    if (cmds[i].type == CommandType::PushClip)
+      ++depth;
+    else if (cmds[i].type == CommandType::PopClip)
+      --depth;
+    else if (cmds[i].type == CommandType::DrawRect && bg < 0)
+      bg = int(i);
+    else if (cmds[i].type == CommandType::DrawText && cmds[i].text == "inner")
+      innerText = int(i);
+    else if (cmds[i].type == CommandType::DrawText && cmds[i].text == "fixed")
+      outerText = int(i);
+    assert(depth >= 0);
+  }
+  assert(depth == 0 && bg >= 0 && innerText > bg && outerText > innerText);
+  auto passes = ui.layoutPasses();
+  ui.buildRenderCommands();
+  assert(ui.layoutPasses() == passes);
+  const auto cachedRect = ui.element(a.value)->rect;
+  ui.forceLayout();
+  ui.buildRenderCommands();
+  assert(ui.layoutPasses() == passes + 1);
+  assert(near(ui.element(a.value)->rect.x, cachedRect.x));
+  assert(near(ui.element(a.value)->rect.y, cachedRect.y));
+}
+static void alignmentAndResizeTests() {
+  UIContext ui;
+  auto v = ui.createView("gallery");
+  auto root = ui.rootContainer(v);
+  auto c = ui.createContainer(100, 100);
+  ui.addInnerContainer(root, c, {20, 30, 100, 100});
+  ui.setMargins(c, {10, 10, 10, 10});
+  for (int y = 0; y < 3; ++y)
+    for (int x = 0; x < 3; ++x) {
+      Placement p{
+          5, 7, 10, 10, static_cast<Alignment>(x), static_cast<Alignment>(y)};
+      auto e = ui.addLabel(c, ui.createLabel("x"), Layer::Inner, p);
+      assert(e);
+      ui.update();
+      float expectedX = x == 0 ? 35 : x == 1 ? 65 : 95;
+      float expectedY = y == 0 ? 47 : y == 1 ? 75 : 103;
+      assert(near(ui.element(e.value)->rect.x, expectedX));
+      assert(near(ui.element(e.value)->rect.y, expectedY));
+    }
+  assert(ui.setSizeLimits(c, 80, 70, 150, 130));
+  assert(ui.setContainerSize(c, 200, 200));
+  ui.update();
+  assert(near(ui.container(c)->outer.w, 150) &&
+         near(ui.container(c)->outer.h, 130));
+  assert(ui.setContainerSize(c, 0, 0));
+  ui.update();
+  assert(near(ui.container(c)->outer.w, 80) &&
+         near(ui.container(c)->outer.h, 70));
+}
+static void wheelAndClipTests() {
+  UIContext ui;
+  auto view = ui.createView("wheel");
+  auto root = ui.rootContainer(view);
+  auto outer = ui.createContainer(100, 100);
+  ui.addInnerContainer(root, outer, {0, 0, 100, 100});
+  ui.setScrollable(outer, true);
+  auto inner = ui.createContainer(60, 60);
+  ui.addInnerContainer(outer, inner, {10, 10, 60, 60});
+  ui.setScrollable(inner, true);
+  ui.addLabel(inner, ui.createLabel("far"), Layer::Inner, {0, 140, 30, 20});
+  ui.addLabel(outer, ui.createLabel("far"), Layer::Inner, {0, 200, 30, 20});
+  SDL_Event move{};
+  move.type = SDL_EVENT_MOUSE_MOTION;
+  move.motion.x = 20;
+  move.motion.y = 20;
+  ui.processEvent(move);
+  SDL_Event wheel{};
+  wheel.type = SDL_EVENT_MOUSE_WHEEL;
+  wheel.wheel.y = -1;
+  assert(ui.processEvent(wheel));
+  assert(ui.container(inner)->scrollY > 0);
+  ui.setScroll(inner, 0, 1000);
+  float atEnd = ui.container(inner)->scrollY;
+  assert(ui.processEvent(wheel));
+  assert(near(ui.container(inner)->scrollY, atEnd) &&
+         ui.container(outer)->scrollY > 0);
+  auto clipped = ui.addButton(inner, ui.createButton("hidden"), Layer::Inner,
+                              {0, 300, 30, 20});
+  assert(clipped);
+  ui.update();
+  assert(!ui.hitTest(15, 315).valid());
+}
+static void interactionResizeTests() {
+  UIContext ui;
+  auto view = ui.createView("resize");
+  auto root = ui.rootContainer(view);
+  auto c = ui.createContainer(100, 100);
+  auto placed = ui.addInnerContainer(root, c, {50, 50, 100, 100});
+  assert(placed);
+  ui.setResizable(c, true);
+  ui.setSizeLimits(c, 80, 80, 120, 120);
+  ui.update();
+  SDL_Event down{};
+  down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+  down.button.button = SDL_BUTTON_LEFT;
+  down.button.x = 150;
+  down.button.y = 150;
+  assert(ui.processEvent(down));
+  SDL_Event motion{};
+  motion.type = SDL_EVENT_MOUSE_MOTION;
+  motion.motion.x = 220;
+  motion.motion.y = 220;
+  assert(ui.processEvent(motion));
+  ui.update();
+  assert(near(ui.container(c)->outer.w, 120) &&
+         near(ui.container(c)->outer.h, 120));
+  SDL_Event up{};
+  up.type = SDL_EVENT_MOUSE_BUTTON_UP;
+  up.button.button = SDL_BUTTON_LEFT;
+  up.button.x = 220;
+  up.button.y = 220;
+  assert(ui.processEvent(up));
+  assert(!ui.destroyContainer(root));
+  assert(ui.setViewEnabled(view, false));
+  assert(!ui.hitTest(60, 60).valid());
+  assert(ui.setViewEnabled(view, true));
+  assert(ui.container(c));
+}
+static void dragTests() {
+  UIContext ui;
+  auto view = ui.createView("drag");
+  auto root = ui.rootContainer(view);
+  auto window = ui.createContainer(120, 100);
+  auto placement = ui.addInnerContainer(root, window, {50, 50, 120, 100});
+  assert(placement);
+  ui.setMargins(window, {36, 0, 0, 0});
+  auto close = ui.addButton(window, ui.createButton("X", 7), Layer::Outer,
+                            {90, 8, 22, 22});
+  assert(close);
+  SDL_Event down{};
+  down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+  down.button.button = SDL_BUTTON_LEFT;
+  down.button.x = 70;
+  down.button.y = 65;
+  SDL_Event move{};
+  move.type = SDL_EVENT_MOUSE_MOTION;
+  move.motion.x = 95;
+  move.motion.y = 85;
+  SDL_Event up{};
+  up.type = SDL_EVENT_MOUSE_BUTTON_UP;
+  up.button.button = SDL_BUTTON_LEFT;
+  up.button.x = move.motion.x;
+  up.button.y = move.motion.y;
+
+  assert(!ui.processEvent(down)); // Disabled by default.
+  ui.processEvent(move);
+  assert(near(ui.container(window)->outer.x, 50));
+  assert(ui.setDraggable(window, true));
+  assert(ui.processEvent(down));
+  assert(ui.processEvent(move));
+  ui.update();
+  assert(near(ui.container(window)->outer.x, 75));
+  assert(near(ui.container(window)->outer.y, 70));
+  assert(ui.processEvent(up));
+  move.motion.x = 115;
+  move.motion.y = 105;
+  ui.processEvent(move);
+  ui.update();
+  assert(near(ui.container(window)->outer.x, 75)); // Released capture.
+
+  down.button.x = 170;
+  down.button.y = 87; // Close button in the top bar.
+  up.button.x = down.button.x;
+  up.button.y = down.button.y;
+  assert(ui.processEvent(down));
+  assert(ui.processEvent(up));
+  bool clicked = false;
+  for (const auto &event : ui.drainEvents())
+    clicked |= event.type == UIEventType::Click && event.actionId == 7;
+  assert(clicked && near(ui.container(window)->outer.x, 75));
+
+  assert(ui.setDragRegion(window, {20, 40, 40, 20}));
+  down.button.x = 105;
+  down.button.y = 90; // Old top bar no longer starts a drag.
+  assert(!ui.processEvent(down));
+  down.button.y = 120; // Within the custom region (outer y + 40).
+  assert(ui.processEvent(down));
+  auto other = ui.createView("other");
+  assert(ui.changeView(other)); // Switching views cancels capture.
+  move.motion.x = 200;
+  move.motion.y = 200;
+  ui.processEvent(move);
+  assert(ui.changeView(view));
+  ui.update();
+  assert(near(ui.container(window)->outer.x, 75));
+
+  ui.setResizable(window, true);
+  down.button.x = 194;
+  down.button.y = 169; // Bottom-right grip takes precedence over dragging.
+  assert(ui.processEvent(down));
+  move.motion.x = 204;
+  move.motion.y = 179;
+  assert(ui.processEvent(move));
+  ui.update();
+  assert(near(ui.container(window)->outer.x, 75));
+  assert(near(ui.container(window)->outer.y, 70));
+  assert(ui.container(window)->outer.w > 120);
+  up.button.x = move.motion.x;
+  up.button.y = move.motion.y;
+  assert(ui.processEvent(up));
+}
+static void inputTests() {
+  UIContext ui;
+  auto v = ui.createView("input");
+  auto root = ui.rootContainer(v);
+  auto bottom = ui.addButton(root, ui.createButton("bottom", 1), Layer::Inner,
+                             {0, 0, 80, 40});
+  auto top = ui.addButton(root, ui.createButton("top", 2), Layer::Outer,
+                          {0, 0, 80, 40});
+  assert(bottom && top);
+  assert(ui.hitTest(10, 10) == top.value);
+  ui.setEnabled(top.value, false);
+  assert(ui.hitTest(10, 10) == bottom.value);
+  ui.setVisible(bottom.value, false);
+  assert(!ui.hitTest(10, 10).valid());
+  ui.setVisible(bottom.value, true);
+  ui.setEnabled(top.value, true);
+  SDL_Event down{};
+  down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+  down.button.button = SDL_BUTTON_LEFT;
+  down.button.x = 10;
+  down.button.y = 10;
+  assert(ui.processEvent(down));
+  SDL_Event up{};
+  up.type = SDL_EVENT_MOUSE_BUTTON_UP;
+  up.button.button = SDL_BUTTON_LEFT;
+  up.button.x = 10;
+  up.button.y = 10;
+  assert(ui.processEvent(up));
+  auto events = ui.drainEvents();
+  bool clicked = false;
+  for (auto &e : events)
+    if (e.type == UIEventType::Click && e.actionId == 2)
+      clicked = true;
+  assert(clicked);
+  auto input = ui.createInput();
+  auto field = ui.addInput(root, input, Layer::Inner, {100, 0, 200, 40});
+  assert(field);
+  down.button.x = 110;
+  up.button.x = 110;
+  ui.processEvent(down);
+  ui.processEvent(up);
+  SDL_Event text{};
+  text.type = SDL_EVENT_TEXT_INPUT;
+  text.text.text = "abc";
+  assert(ui.processEvent(text));
+  assert(ui.input(input)->text == "abc");
+  SDL_Event key{};
+  key.type = SDL_EVENT_KEY_DOWN;
+  key.key.key = SDLK_BACKSPACE;
+  assert(ui.processEvent(key));
+  assert(ui.input(input)->text == "ab");
+  assert(ui.remove(field.value));
+  assert(!ui.input(input));
+}
+int main() {
+  poolTests();
+  hierarchyAndLayout();
+  alignmentAndResizeTests();
+  scrollAndCommands();
+  wheelAndClipTests();
+  interactionResizeTests();
+  dragTests();
+  inputTests();
+  std::cout << "DuskUI core tests passed\n";
+}
