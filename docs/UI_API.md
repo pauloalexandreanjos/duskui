@@ -18,6 +18,9 @@ ui.setScrollable(window, true);
 ui.processEvent(event, sdlWindow);
 for (const auto& action : ui.drainEvents()) { /* game action */ }
 
+// Before beginning the GPU frame/pass (also catches newly created controls):
+ui.prepareStaticText(renderer, duskWindow, fontId);
+
 // Inside an active DuskGPU Target pass:
 ui.setViewport(logicalWidth, logicalHeight);
 ui.update();
@@ -25,7 +28,9 @@ ui.buildRenderCommands();
 ui.submitRenderCommands(renderer, frame, target, renderer.textures());
 ```
 
-DuskGPU's `Renderer::drawRect`, `drawTexture`, and `drawTextGlyphs` submit the ordered commands. `Target::scissor` implements the clip stack. Call `TextManager::loadFont` and `createAtlas` before submitting text commands. The application owns DuskGPU, the SDL window, events, and rendering schedule; it must keep GPU resources alive while UI resources refer to their texture IDs.
+DuskGPU's `Renderer::drawRect`, `drawText`, `drawTexture`, and `drawTextGlyphs` submit the ordered commands. `Target::scissor` implements the clip stack. Call `TextManager::loadFont` and `createAtlas` before submitting text commands. Pass the loaded `FontId` and its DuskGPU `Window` to `prepareStaticText` before opening a render pass. The application owns DuskGPU, the SDL window, events, and rendering schedule; it must keep GPU resources alive while UI resources refer to their texture IDs.
+
+Labels and button captions use text textures rasterized once by `TextManager::createText`. Combo choices are also rasterized once per choice, so changing the selection reuses an existing texture. Call `prepareStaticText` before each frame to prepare newly created text and refresh cached captions after style color changes. The older `prepareLabelTextures` name remains an alias. Inputs continue using the glyph atlas. A label changed with `setLabelText` switches to glyph rendering; any static text whose rasterization fails also falls back to glyphs. Disabled buttons draw their cached captions in grayscale. DuskGPU owns rasterized text textures until its text manager is destroyed. Text textures and glyphs stay at font pixel size when the logical viewport is scaled, while placement and clipping follow the viewport scale.
 
 Use `createResource(textureId, source)` to reference a GPU texture, then `createImage(resource)` and `addImage(parent, image, layer, placement)` to place it as a visual element. An image draws the texture within its placement and does not create a container, intercept pointer hits, or join keyboard focus. The resource can be shared by multiple images. Removing an image placement destroys the image component, while the resource remains available.
 

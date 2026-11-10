@@ -200,12 +200,16 @@ struct Button {
   uint32_t actionId = 0;
   StyleId style{};
   ElementId placement{};
+  TextId rasterizedText = INVALID_TEXT;
+  Color rasterizedColor = Color::white();
   bool hovered = false, pressed = false, enabled = true;
 };
 struct Label {
   std::string text;
   Color color = Color::white();
   ElementId placement{};
+  TextId rasterizedText = INVALID_TEXT;
+  bool dynamic = false;
 };
 struct Input {
   std::string text, composition, placeholder;
@@ -216,10 +220,12 @@ struct Input {
 };
 struct Combo {
   std::vector<std::string> items;
+  std::vector<TextId> rasterizedItems;
   size_t selected = 0;
   uint32_t actionId = 0;
   StyleId style{};
   ElementId placement{};
+  Color rasterizedColor = Color::white();
   bool open = false;
 };
 enum class UIEventType : uint8_t {
@@ -241,7 +247,8 @@ enum class CommandType : uint8_t {
   DrawRect,
   DrawSprite,
   DrawNineSlice,
-  DrawText
+  DrawText,
+  DrawRasterText
 };
 struct Command {
   CommandType type = CommandType::DrawRect;
@@ -249,6 +256,7 @@ struct Command {
   Color color = Color::white();
   ResourceId resource{};
   NineSlice nineSlice{};
+  TextId textTexture = INVALID_TEXT;
   std::string text;
   size_t cursor = 0, anchor = 0;
   bool editable = false, placeholder = false, grayscale = false,
@@ -333,6 +341,8 @@ public:
   bool setInputText(InputId, std::string);
   void setViewport(float width, float height);
   void update(float deltaSeconds = 0);
+  void prepareStaticText(Renderer &, Window &, FontId);
+  void prepareLabelTextures(Renderer &, Window &, FontId);
   void buildRenderCommands();
   void submitRenderCommands(Renderer &, Frame &, Target &, TextureManager &);
   bool processEvent(const SDL_Event &, SDL_Window *window = nullptr);
@@ -400,6 +410,7 @@ private:
   SDL_Cursor *activeResizeCursor_ = nullptr;
   uint8_t dirty_ = Layout | Visual | InputDirty;
   bool measureDirty_ = true, commandsBuilt_ = false;
+  bool staticTextPending_ = false;
   uint64_t layoutPasses_ = 0;
   std::vector<Command> commands_;
   std::vector<Rect> clipStack_;

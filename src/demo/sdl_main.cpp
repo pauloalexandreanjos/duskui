@@ -21,16 +21,17 @@ struct App {
   ElementId windowPlacement{};
   ResourceId skin{};
   StyleId buttonStyle{};
+  FontId fontId = INVALID_FONT;
   bool init() {
     if (!gpu.init(1000, 700,
                   std::string(DUSKUI_ASSET_ROOT) + "/external/duskgpu/shaders"))
       return false;
     auto &renderer = gpu.renderer();
-    auto font = renderer.texts().loadFont(
+    fontId = renderer.texts().loadFont(
         "ui",
         std::string(DUSKUI_ASSET_ROOT) + "/external/duskgpu/assets/AvQest.ttf",
         22);
-    if (font == INVALID_FONT || !renderer.texts().createAtlas(font))
+    if (fontId == INVALID_FONT || !renderer.texts().createAtlas(fontId))
       return false;
     renderer.textures().load("skin", std::string(DUSKUI_ASSET_ROOT) +
                                          "/assets/window_skin.png");
@@ -236,6 +237,9 @@ SDL_AppResult SDL_AppEvent(void *state, SDL_Event *event) {
 }
 SDL_AppResult SDL_AppIterate(void *state) {
   auto &app = *static_cast<App *>(state);
+  app.ui.prepareStaticText(app.gpu.renderer(),
+                           app.gpu.getDevice().getWindow(app.gpu.windowId()),
+                           app.fontId);
   auto frame = app.gpu.renderer().begin();
   if (!frame)
     return SDL_APP_CONTINUE;
