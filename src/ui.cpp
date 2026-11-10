@@ -35,6 +35,10 @@ Rect contentRect(Rect r, Insets m) {
 Rect viewport(float w, float h) {
   return {0, 0, std::max(0.f, w), std::max(0.f, h)};
 }
+Color grayscale(Color color) {
+  float gray = (color.red() + color.green() + color.blue()) / 3.f;
+  return {gray, gray, gray, color.alpha()};
+}
 Rect dragHandle(const Container &c) {
   const Rect &local = c.dragRegion;
   return {c.outer.x + local.x, c.outer.y + local.y,
@@ -42,7 +46,61 @@ Rect dragHandle(const Container &c) {
           local.h > 0 ? local.h
                       : (c.margins.top > 0 ? float(c.margins.top) : 32.f)};
 }
+std::optional<SDL_SystemCursor> cursorForEdges(uint8_t edges) {
+  switch (edges) {
+  case 1:
+  case 2:
+    return SDL_SYSTEM_CURSOR_EW_RESIZE;
+  case 4:
+  case 8:
+    return SDL_SYSTEM_CURSOR_NS_RESIZE;
+  case 1 | 4:
+  case 2 | 8:
+    return SDL_SYSTEM_CURSOR_NWSE_RESIZE;
+  case 2 | 4:
+  case 1 | 8:
+    return SDL_SYSTEM_CURSOR_NESW_RESIZE;
+  default:
+    return std::nullopt;
+  }
+}
 } // namespace
+
+UIContext::~UIContext() {
+  if (!SDL_WasInit(SDL_INIT_VIDEO))
+    return;
+  setResizeCursor(std::nullopt);
+  for (SDL_Cursor *cursor : systemCursors_)
+    if (cursor)
+      SDL_DestroyCursor(cursor);
+}
+void UIContext::setResizeCursor(std::optional<SDL_SystemCursor> shape) {
+  if (!SDL_WasInit(SDL_INIT_VIDEO)) {
+    activeResizeCursor_ = nullptr;
+    return;
+  }
+  if (!shape) {
+    if (activeResizeCursor_ && SDL_GetCursor() == activeResizeCursor_)
+      SDL_SetCursor(SDL_GetDefaultCursor());
+    activeResizeCursor_ = nullptr;
+    return;
+  }
+  if (!lastWindow_)
+    return;
+  SDL_Cursor *&cursor = systemCursors_[static_cast<size_t>(*shape)];
+  if (!cursor)
+    cursor = SDL_CreateSystemCursor(*shape);
+  if (!cursor) {
+    setResizeCursor(std::nullopt);
+    return;
+  }
+  if (cursor && activeResizeCursor_ == cursor && SDL_GetCursor() == cursor)
+    return;
+  if (SDL_SetCursor(cursor))
+    activeResizeCursor_ = cursor;
+  else
+    setResizeCursor(std::nullopt);
+}
 
 ViewId UIContext::createView(std::string name) {
   ContainerId root = containers_.create();
@@ -56,6 +114,7 @@ ViewId UIContext::createView(std::string name) {
 bool UIContext::changeView(ViewId id) {
   if (!views_.contains(id))
     return false;
+  setResizeCursor(std::nullopt);
   setFocus({}, lastWindow_);
   active_ = id;
   hovered_ = {};
@@ -71,6 +130,7 @@ bool UIContext::setViewEnabled(ViewId id, bool enabled) {
     return false;
   v->enabled = enabled;
   if (!enabled && id == active_) {
+    setResizeCursor(std::nullopt);
     setFocus({}, lastWindow_);
     hovered_ = {};
     captured_ = {};
@@ -88,8 +148,10 @@ bool UIContext::destroyView(ViewId id) {
   auto *v = views_.tryGet(id);
   if (!v)
     return false;
-  if (active_ == id)
+  if (active_ == id) {
+    setResizeCursor(std::nullopt);
     setFocus({}, lastWindow_);
+  }
   ContainerId root = v->rootContainer;
   containers_.tryGet(root)->owner = {};
   destroyContainer(root);
@@ -256,6 +318,7 @@ void UIContext::clearInteraction(ElementId id) {
   if (focused_ == id)
     setFocus({}, lastWindow_);
   if (captured_ == id) {
+    setResizeCursor(std::nullopt);
     captured_ = {};
     resizing_ = {};
     dragging_ = {};
@@ -279,6 +342,7 @@ void UIContext::clearSubtreeInteraction(ElementId ancestor) {
   if (belongs(hovered_))
     hovered_ = {};
   if (belongs(captured_)) {
+    setResizeCursor(std::nullopt);
     captured_ = {};
     resizing_ = {};
     dragging_ = {};
@@ -327,6 +391,7 @@ bool UIContext::remove(ElementId id) {
   setAttached(child, {});
   elements_.destroy(id);
   destroyComponent(child);
+  setResizeCursor(std::nullopt);
   markLayout();
   return true;
 }
@@ -387,6 +452,14 @@ bool UIContext::setResizable(ContainerId id, bool b) {
   if (!c)
     return false;
   c->resizable = b;
+  if (!b) {
+    if (resizing_ == id) {
+      resizing_ = {};
+      resizeEdges_ = 0;
+      captured_ = {};
+    }
+    setResizeCursor(std::nullopt);
+  }
   return true;
 }
 bool UIContext::setDraggable(ContainerId id, bool b) {
@@ -461,8 +534,10 @@ bool UIContext::setVisible(ElementId id, bool b) {
   if (!e)
     return false;
   e->placement.visible = b;
-  if (!b)
+  if (!b) {
     clearSubtreeInteraction(id);
+    setResizeCursor(std::nullopt);
+  }
   markLayout();
   return true;
 }
@@ -471,8 +546,20 @@ bool UIContext::setEnabled(ElementId id, bool b) {
   if (!e)
     return false;
   e->placement.enabled = b;
-  if (!b)
+  if (!b) {
     clearSubtreeInteraction(id);
+    setResizeCursor(std::nullopt);
+  }
+  dirty_ |= Visual | InputDirty;
+  return true;
+}
+bool UIContext::setButtonEnabled(ButtonId id, bool enabled) {
+  auto *button = buttons_.tryGet(id);
+  if (!button)
+    return false;
+  button->enabled = enabled;
+  if (!enabled && button->placement.valid())
+    clearInteraction(button->placement);
   dirty_ |= Visual | InputDirty;
   return true;
 }
@@ -696,13 +783,14 @@ void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
       StyleId sid{};
       std::string value;
       bool hovered = eid == hovered_, pressed = eid == captured_,
-           focused = eid == focused_;
+           focused = eid == focused_, disabledButton = false;
       if (ref.type == ComponentType::Button) {
         auto *b = buttons_.tryGet({ref.index, ref.generation});
         if (!b)
           continue;
         sid = b->style;
         value = b->text;
+        disabledButton = !b->enabled || !e->placement.enabled;
       } else if (ref.type == ComponentType::Input) {
         auto *p = inputs_.tryGet({ref.index, ref.generation});
         if (!p)
@@ -721,19 +809,38 @@ void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
       Command bg;
       bg.type = CommandType::DrawRect;
       bg.rect = r;
-      bg.color = s ? (e->placement.enabled ? (pressed   ? s->pressed
-                                              : hovered ? s->hover
-                                              : focused ? s->focused
-                                                        : s->normal)
-                                           : s->disabled)
-                   : Color(0.22f, 0.22f, 0.27f, 1);
+      bg.color =
+          s ? (e->placement.enabled && !disabledButton ? (pressed   ? s->pressed
+                                                          : hovered ? s->hover
+                                                          : focused ? s->focused
+                                                                    : s->normal)
+                                                       : s->disabled)
+            : Color(0.22f, 0.22f, 0.27f, 1);
+      if (ref.type == ComponentType::Button) {
+        if (s && s->backgroundType == BackgroundType::Texture) {
+          bg.type = CommandType::DrawSprite;
+          bg.resource = s->resource;
+        } else if (s && s->backgroundType == BackgroundType::NineSlice) {
+          bg.type = CommandType::DrawNineSlice;
+          bg.nineSlice = s->nineSlice;
+        }
+        if (disabledButton) {
+          bg.color = grayscale(s ? s->normal : bg.color);
+          bg.grayscale = true;
+        }
+      }
       commands_.push_back(std::move(bg));
       if (!value.empty() || ref.type == ComponentType::Input) {
         Command t;
         t.type = CommandType::DrawText;
-        t.rect = {r.x + 5, r.y + std::max(0.f, (r.h - 20) * .5f),
-                  std::max(0.f, r.w - 10), r.h};
+        t.centered = ref.type == ComponentType::Button;
+        t.rect = t.centered
+                     ? r
+                     : Rect{r.x + 5, r.y + std::max(0.f, (r.h - 20) * .5f),
+                            std::max(0.f, r.w - 10), r.h};
         t.color = s ? s->text : Color::white();
+        if (disabledButton)
+          t.color = grayscale(t.color);
         if (ref.type == ComponentType::Input) {
           auto *p = inputs_.tryGet({ref.index, ref.generation});
           t.editable = focused;
@@ -770,7 +877,7 @@ void UIContext::buildRenderCommands() {
 }
 namespace {
 void drawNine(Renderer &renderer, Target &target, TextureManager &textures,
-              const Resource &resource, Rect dst, NineSlice n) {
+              const Resource &resource, Rect dst, NineSlice n, bool grayscale) {
   if (resource.texture == INVALID_TEXTURE_ID)
     return;
   Texture *tex = nullptr;
@@ -805,13 +912,19 @@ void drawNine(Renderer &renderer, Target &target, TextureManager &textures,
   float sy[4] = {src.y, src.y + st, src.y + src.h - sb, src.y + src.h};
   float dx[4] = {dst.x, dst.x + dl, dst.x + dst.w - dr, dst.x + dst.w};
   float dy[4] = {dst.y, dst.y + dt, dst.y + dst.h - db, dst.y + dst.h};
-  for (int y = 0; y < 3; ++y)
-    for (int x = 0; x < 3; ++x)
-      if (sx[x + 1] > sx[x] && sy[y + 1] > sy[y] && dx[x + 1] > dx[x] &&
-          dy[y + 1] > dy[y])
-        renderer.drawTexture(
-            target, *tex, {sx[x], sy[y], sx[x + 1] - sx[x], sy[y + 1] - sy[y]},
-            {dx[x], dy[y], dx[x + 1] - dx[x], dy[y + 1] - dy[y]});
+  for (int y = 0; y < 3; ++y) {
+    for (int x = 0; x < 3; ++x) {
+      if (sx[x + 1] <= sx[x] || sy[y + 1] <= sy[y] || dx[x + 1] <= dx[x] ||
+          dy[y + 1] <= dy[y])
+        continue;
+      Rect source{sx[x], sy[y], sx[x + 1] - sx[x], sy[y + 1] - sy[y]};
+      Rect destination{dx[x], dy[y], dx[x + 1] - dx[x], dy[y + 1] - dy[y]};
+      if (grayscale)
+        renderer.drawBlackAndWhite(target, *tex, source, destination);
+      else
+        renderer.drawTexture(target, *tex, source, destination);
+    }
+  }
 }
 } // namespace
 void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
@@ -866,8 +979,17 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
                           Color(.22f, .44f, .68f, .8f));
         target.scissor(scale(current));
       }
-      renderer.drawTextGlyphs(frame, target, c.text, int(c.rect.x * scaleX),
-                              int(c.rect.y * scaleY), scale(textClip), c.color);
+      Rect textBounds = scale(c.rect);
+      int textX = int(textBounds.x), textY = int(textBounds.y);
+      if (c.centered) {
+        Size textSize = renderer.measureTextGlyphs(c.text);
+        textX =
+            int(std::lround(textBounds.x + (textBounds.w - textSize.w) * .5f));
+        textY =
+            int(std::lround(textBounds.y + (textBounds.h - textSize.h) * .5f));
+      }
+      renderer.drawTextGlyphs(frame, target, c.text, textX, textY,
+                              scale(textClip), c.color);
       if (c.editable) {
         float x =
             c.rect.x * scaleX + (c.placeholder ? 0 : prefixWidth(c.cursor));
@@ -891,7 +1013,7 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
       n.destRight *= scaleX;
       n.destTop *= scaleY;
       n.destBottom *= scaleY;
-      drawNine(renderer, target, textures, *res, scale(c.rect), n);
+      drawNine(renderer, target, textures, *res, scale(c.rect), n, c.grayscale);
       continue;
     }
     try {
@@ -899,7 +1021,10 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
       Rect src = res->source;
       if (src.w <= 0 || src.h <= 0)
         src = {0, 0, float(tex.getWidth()), float(tex.getHeight())};
-      renderer.drawTexture(target, tex, src, scale(c.rect));
+      if (c.grayscale)
+        renderer.drawBlackAndWhite(target, tex, src, scale(c.rect));
+      else
+        renderer.drawTexture(target, tex, src, scale(c.rect));
     } catch (...) {
     }
   }
@@ -951,6 +1076,59 @@ ElementId UIContext::hitTest(float x, float y) {
     return {};
   return hitContainer(v->rootContainer, x, y, viewport(viewportW_, viewportH_),
                       0);
+}
+UIContext::ResizeGrip UIContext::resizeGripAt(float x, float y) {
+  if (!std::isfinite(x) || !std::isfinite(y))
+    return {};
+  update();
+  auto *view = views_.tryGet(active_);
+  if (!view || !view->enabled)
+    return {};
+  auto find = [&](auto &&self, ContainerId id, Rect clip,
+                  int depth) -> ResizeGrip {
+    if (depth > 128 || !inside(clip, x, y))
+      return {};
+    auto *c = containers_.tryGet(id);
+    if (!c)
+      return {};
+    for (Layer layer : {Layer::Outer, Layer::Inner}) {
+      Rect childClip =
+          layer == Layer::Inner ? intersect(clip, c->content) : clip;
+      size_t count = layer == Layer::Inner ? c->innerCount : c->outerCount;
+      for (size_t i = count; i > 0; --i) {
+        auto *e =
+            elements_.tryGet(layer == Layer::Inner ? c->innerElements[i - 1]
+                                                   : c->outerElements[i - 1]);
+        if (!e || !e->placement.visible || !e->placement.enabled ||
+            e->component.type != ComponentType::Container)
+          continue;
+        if (ResizeGrip found =
+                self(self, {e->component.index, e->component.generation},
+                     childClip, depth + 1);
+            found.container.valid())
+          return found;
+      }
+    }
+    if (!c->resizable || !c->placement.valid() ||
+        !inside(
+            {c->outer.x - 6, c->outer.y - 6, c->outer.w + 12, c->outer.h + 12},
+            x, y))
+      return {};
+    uint8_t edges = 0;
+    if (std::abs(x - c->outer.x) <= 6)
+      edges |= 1;
+    else if (std::abs(x - (c->outer.x + c->outer.w)) <= 6)
+      edges |= 2;
+    if (std::abs(y - c->outer.y) <= 6)
+      edges |= 4;
+    else if (std::abs(y - (c->outer.y + c->outer.h)) <= 6)
+      edges |= 8;
+    return edges ? ResizeGrip{id, edges} : ResizeGrip{};
+  };
+  return find(find, view->rootContainer, viewport(viewportW_, viewportH_), 0);
+}
+std::optional<SDL_SystemCursor> UIContext::resizeCursorAt(float x, float y) {
+  return cursorForEdges(resizeGripAt(x, y).edges);
 }
 void UIContext::setFocus(ElementId id, SDL_Window *window) {
   if (focused_ == id)
@@ -1021,6 +1199,10 @@ void eraseSelection(Input &in) {
 bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
   if (window)
     lastWindow_ = window;
+  if (ev.type == SDL_EVENT_WINDOW_MOUSE_LEAVE && !resizing_.valid()) {
+    setResizeCursor(std::nullopt);
+    return false;
+  }
   if (ev.type == SDL_EVENT_MOUSE_MOTION) {
     lastMouseX_ = ev.motion.x;
     lastMouseY_ = ev.motion.y;
@@ -1098,8 +1280,10 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
       }
       return true;
     }
+    auto resizeCursor = resizeCursorAt(ev.motion.x, ev.motion.y);
+    setResizeCursor(resizeCursor);
     setHover(hitTest(ev.motion.x, ev.motion.y));
-    return hovered_.valid() || captured_.valid();
+    return resizeCursor.has_value() || hovered_.valid() || captured_.valid();
   }
   if (ev.type == SDL_EVENT_MOUSE_WHEEL) {
     update();
@@ -1145,53 +1329,15 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
     lastMouseY_ = ev.button.y;
     ElementId hit = hitTest(lastMouseX_, lastMouseY_);
     setHover(hit);
-    // Find the topmost visible resize grip, including empty window borders.
     auto *view = views_.tryGet(active_);
-    auto grip = [&](auto &&self, ContainerId id, Rect clip, int depth) -> bool {
-      if (depth > 128 || !inside(clip, lastMouseX_, lastMouseY_))
-        return false;
-      auto *c = containers_.tryGet(id);
-      if (!c)
-        return false;
-      for (Layer layer : {Layer::Outer, Layer::Inner}) {
-        Rect childClip =
-            layer == Layer::Inner ? intersect(clip, c->content) : clip;
-        size_t n = layer == Layer::Inner ? c->innerCount : c->outerCount;
-        for (size_t i = n; i > 0; --i) {
-          auto *e =
-              elements_.tryGet(layer == Layer::Inner ? c->innerElements[i - 1]
-                                                     : c->outerElements[i - 1]);
-          if (e && e->placement.visible && e->placement.enabled &&
-              e->component.type == ComponentType::Container &&
-              self(self, {e->component.index, e->component.generation},
-                   childClip, depth + 1))
-            return true;
-        }
-      }
-      if (!c->resizable || !inside({c->outer.x - 6, c->outer.y - 6,
-                                    c->outer.w + 12, c->outer.h + 12},
-                                   lastMouseX_, lastMouseY_))
-        return false;
-      uint8_t edge = 0;
-      float x = lastMouseX_, y = lastMouseY_;
-      if (std::abs(x - c->outer.x) <= 6)
-        edge |= 1;
-      else if (std::abs(x - (c->outer.x + c->outer.w)) <= 6)
-        edge |= 2;
-      if (std::abs(y - c->outer.y) <= 6)
-        edge |= 4;
-      else if (std::abs(y - (c->outer.y + c->outer.h)) <= 6)
-        edge |= 8;
-      if (!edge)
-        return false;
-      resizing_ = id;
-      resizeEdges_ = edge;
-      captured_ = c->placement;
+    ResizeGrip grip = resizeGripAt(lastMouseX_, lastMouseY_);
+    if (grip.container.valid()) {
+      resizing_ = grip.container;
+      resizeEdges_ = grip.edges;
+      captured_ = containers_.tryGet(grip.container)->placement;
+      setResizeCursor(cursorForEdges(grip.edges));
       return true;
-    };
-    if (view &&
-        grip(grip, view->rootContainer, viewport(viewportW_, viewportH_), 0))
-      return true;
+    }
     auto *e = elements_.tryGet(hit);
     // Interactive controls in the title bar keep their normal click behavior.
     bool controlHit = e && e->component.type != ComponentType::Container;
@@ -1239,6 +1385,7 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
                    lastMouseY_)) {
           setFocus({}, window);
           dragging_ = candidate;
+          setResizeCursor(std::nullopt);
           captured_ = c->placement;
           dragStartMouseX_ = lastMouseX_;
           dragStartMouseY_ = lastMouseY_;
@@ -1255,6 +1402,12 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
       }
     }
     if (e) {
+      if (e->component.type == ComponentType::Button) {
+        auto *button =
+            buttons_.tryGet({e->component.index, e->component.generation});
+        if (button && !button->enabled)
+          return true;
+      }
       setFocus(e->component.type == ComponentType::Button ||
                        e->component.type == ComponentType::Input ||
                        e->component.type == ComponentType::Combo
@@ -1273,12 +1426,14 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
     if (dragging_.valid()) {
       dragging_ = {};
       captured_ = {};
+      setResizeCursor(resizeCursorAt(ev.button.x, ev.button.y));
       return true;
     }
     if (resizing_.valid()) {
       resizing_ = {};
       resizeEdges_ = 0;
       captured_ = {};
+      setResizeCursor(resizeCursorAt(ev.button.x, ev.button.y));
       return true;
     }
     ElementId hit = hitTest(ev.button.x, ev.button.y), old = captured_;
@@ -1291,7 +1446,7 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
       auto ref = e->component;
       if (ref.type == ComponentType::Button) {
         auto *b = buttons_.tryGet({ref.index, ref.generation});
-        if (b)
+        if (b && b->enabled && e->placement.enabled)
           events_.push_back({UIEventType::Click, ref, b->actionId});
       } else if (ref.type == ComponentType::Combo) {
         auto *c = combos_.tryGet({ref.index, ref.generation});
@@ -1357,6 +1512,12 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
                                                          : c->outerElements[i]);
               if (!e || !e->placement.visible || !e->placement.enabled)
                 continue;
+              if (e->component.type == ComponentType::Button) {
+                auto *button = buttons_.tryGet(
+                    {e->component.index, e->component.generation});
+                if (!button || !button->enabled)
+                  continue;
+              }
               if (e->component.type == ComponentType::Container)
                 self(self, {e->component.index, e->component.generation},
                      depth + 1);
@@ -1396,7 +1557,8 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
     if (e->component.type == ComponentType::Button &&
         (ev.key.key == SDLK_RETURN || ev.key.key == SDLK_SPACE)) {
       auto *b = buttons_.tryGet({e->component.index, e->component.generation});
-      events_.push_back({UIEventType::Click, e->component, b->actionId});
+      if (b && b->enabled && e->placement.enabled)
+        events_.push_back({UIEventType::Click, e->component, b->actionId});
       return true;
     }
     if (e->component.type == ComponentType::Combo &&

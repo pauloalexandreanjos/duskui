@@ -225,6 +225,75 @@ static void interactionResizeTests() {
   assert(ui.setViewEnabled(view, true));
   assert(ui.container(c));
 }
+static void resizeCursorTests() {
+  UIContext ui;
+  auto view = ui.createView("cursors");
+  auto window = ui.createContainer(100, 80);
+  auto placed =
+      ui.addInnerContainer(ui.rootContainer(view), window, {50, 60, 100, 80});
+  assert(placed);
+  assert(!ui.resizeCursorAt(50, 60));
+  assert(ui.setResizable(window, true));
+  struct Sample {
+    float x, y;
+    SDL_SystemCursor shape;
+  };
+  constexpr Sample samples[] = {
+      {50, 60, SDL_SYSTEM_CURSOR_NWSE_RESIZE},
+      {100, 60, SDL_SYSTEM_CURSOR_NS_RESIZE},
+      {150, 60, SDL_SYSTEM_CURSOR_NESW_RESIZE},
+      {150, 100, SDL_SYSTEM_CURSOR_EW_RESIZE},
+      {150, 140, SDL_SYSTEM_CURSOR_NWSE_RESIZE},
+      {100, 140, SDL_SYSTEM_CURSOR_NS_RESIZE},
+      {50, 140, SDL_SYSTEM_CURSOR_NESW_RESIZE},
+      {50, 100, SDL_SYSTEM_CURSOR_EW_RESIZE},
+  };
+  for (const auto &sample : samples)
+    assert(ui.resizeCursorAt(sample.x, sample.y) == sample.shape);
+  SDL_Event move{};
+  move.type = SDL_EVENT_MOUSE_MOTION;
+  move.motion.x = 50;
+  move.motion.y = 100;
+  assert(ui.processEvent(move));
+  assert(!ui.resizeCursorAt(100, 100));
+  assert(ui.setVisible(placed.value, false));
+  assert(!ui.resizeCursorAt(50, 60));
+  assert(ui.setVisible(placed.value, true));
+  assert(ui.setResizable(window, false));
+  assert(!ui.resizeCursorAt(50, 60));
+}
+static void systemCursorIntegrationTest() {
+  if (!SDL_Init(SDL_INIT_VIDEO))
+    return;
+  SDL_Window *window = SDL_CreateWindow("DuskUI cursor test", 320, 240, 0);
+  SDL_Cursor *probe = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_EW_RESIZE);
+  if (window && probe) {
+    SDL_DestroyCursor(probe);
+    {
+      UIContext ui;
+      auto view = ui.createView("system cursor");
+      auto panel = ui.createContainer(100, 80);
+      assert(ui.addInnerContainer(ui.rootContainer(view), panel,
+                                  {50, 60, 100, 80}));
+      assert(ui.setResizable(panel, true));
+      SDL_Event move{};
+      move.type = SDL_EVENT_MOUSE_MOTION;
+      move.motion.x = 50;
+      move.motion.y = 100;
+      assert(ui.processEvent(move, window));
+      assert(SDL_GetCursor() && SDL_GetCursor() != SDL_GetDefaultCursor());
+      move.motion.x = 100;
+      move.motion.y = 100;
+      ui.processEvent(move, window);
+      assert(SDL_GetCursor() == SDL_GetDefaultCursor());
+    }
+  } else if (probe) {
+    SDL_DestroyCursor(probe);
+  }
+  if (window)
+    SDL_DestroyWindow(window);
+  SDL_QuitSubSystem(SDL_INIT_VIDEO);
+}
 static void dragTests() {
   UIContext ui;
   auto view = ui.createView("drag");
@@ -362,6 +431,97 @@ static void inputTests() {
   assert(ui.remove(field.value));
   assert(!ui.input(input));
 }
+static void disabledButtonTests() {
+  UIContext ui;
+  auto root = ui.rootContainer(ui.createView("disabled"));
+  auto behind = ui.createButton("Behind", 1);
+  assert(ui.addButton(root, behind, Layer::Inner, {10, 10, 100, 40}));
+  auto button = ui.createButton("Disabled", 2);
+  Style style;
+  style.normal = Color(.9f, .3f, .0f, .8f);
+  style.text = Color(.0f, .3f, .9f, 1);
+  assert(ui.setButtonStyle(button, ui.createStyle(style)));
+  auto placed = ui.addButton(root, button, Layer::Outer, {10, 10, 100, 40});
+  assert(placed);
+  assert(!ui.setButtonEnabled({}, false));
+  assert(ui.setButtonEnabled(button, false));
+  assert(!ui.button(button)->enabled);
+  assert(ui.hitTest(20, 20) == placed.value);
+  ui.buildRenderCommands();
+  bool grayBackground = false, grayText = false;
+  for (const auto &command : ui.commands()) {
+    if (command.type == CommandType::DrawRect && near(command.rect.x, 10) &&
+        near(command.rect.y, 10) && command.grayscale) {
+      grayBackground =
+          near(command.color.red(), .4f) && near(command.color.green(), .4f) &&
+          near(command.color.blue(), .4f) && near(command.color.alpha(), .8f);
+    }
+    if (command.type == CommandType::DrawText && command.text == "Disabled")
+      grayText = near(command.color.red(), .4f) &&
+                 near(command.color.green(), .4f) &&
+                 near(command.color.blue(), .4f);
+  }
+  assert(grayBackground && grayText);
+
+  SDL_Event down{};
+  down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+  down.button.button = SDL_BUTTON_LEFT;
+  down.button.x = 20;
+  down.button.y = 20;
+  SDL_Event up = down;
+  up.type = SDL_EVENT_MOUSE_BUTTON_UP;
+  assert(ui.processEvent(down));
+  ui.processEvent(up);
+  assert(ui.drainEvents().empty());
+
+  SDL_Event key{};
+  key.type = SDL_EVENT_KEY_DOWN;
+  key.key.key = SDLK_TAB;
+  ui.processEvent(key);
+  ui.drainEvents();
+  ui.processEvent(down);
+  ui.processEvent(up);
+  assert(ui.drainEvents().empty());
+  key.key.key = SDLK_RETURN;
+  ui.processEvent(key);
+  for (const auto &event : ui.drainEvents())
+    assert(event.type != UIEventType::Click || event.actionId != 2);
+
+  assert(ui.setButtonEnabled(button, true));
+  ui.processEvent(down);
+  ui.processEvent(up);
+  bool clicked = false;
+  for (const auto &event : ui.drainEvents())
+    clicked |= event.type == UIEventType::Click && event.actionId == 2;
+  assert(clicked);
+
+  ui.processEvent(down);
+  assert(ui.setButtonEnabled(button, false));
+  ui.processEvent(up);
+  for (const auto &event : ui.drainEvents())
+    assert(event.type != UIEventType::Click);
+
+  style.backgroundType = BackgroundType::Texture;
+  style.resource = ui.createResource(1, {});
+  assert(ui.setButtonStyle(button, ui.createStyle(style)));
+  ui.buildRenderCommands();
+  bool grayTexture = false;
+  for (const auto &command : ui.commands())
+    grayTexture |= command.type == CommandType::DrawSprite &&
+                   command.resource == style.resource && command.grayscale;
+  assert(grayTexture);
+
+  style.backgroundType = BackgroundType::NineSlice;
+  style.nineSlice.resource = style.resource;
+  assert(ui.setButtonStyle(button, ui.createStyle(style)));
+  ui.buildRenderCommands();
+  bool grayNineSlice = false;
+  for (const auto &command : ui.commands())
+    grayNineSlice |= command.type == CommandType::DrawNineSlice &&
+                     command.nineSlice.resource == style.resource &&
+                     command.grayscale;
+  assert(grayNineSlice);
+}
 int main() {
   poolTests();
   hierarchyAndLayout();
@@ -369,7 +529,10 @@ int main() {
   scrollAndCommands();
   wheelAndClipTests();
   interactionResizeTests();
+  resizeCursorTests();
+  systemCursorIntegrationTest();
   dragTests();
   inputTests();
+  disabledButtonTests();
   std::cout << "DuskUI core tests passed\n";
 }

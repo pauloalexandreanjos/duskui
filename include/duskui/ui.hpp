@@ -187,7 +187,7 @@ struct Button {
   uint32_t actionId = 0;
   StyleId style{};
   ElementId placement{};
-  bool hovered = false, pressed = false;
+  bool hovered = false, pressed = false, enabled = true;
 };
 struct Label {
   std::string text;
@@ -238,13 +238,15 @@ struct Command {
   NineSlice nineSlice{};
   std::string text;
   size_t cursor = 0, anchor = 0;
-  bool editable = false, placeholder = false;
+  bool editable = false, placeholder = false, grayscale = false,
+       centered = false;
 };
 enum Dirty : uint8_t { Clean = 0, Layout = 1, Visual = 2, InputDirty = 4 };
 
 class UIContext {
 public:
   UIContext() = default;
+  ~UIContext();
   UIContext(const UIContext &) = delete;
   UIContext &operator=(const UIContext &) = delete;
   ViewId createView(std::string name);
@@ -304,6 +306,7 @@ public:
   bool setPlacement(ElementId, Placement);
   bool setVisible(ElementId, bool);
   bool setEnabled(ElementId, bool);
+  bool setButtonEnabled(ButtonId, bool);
   bool setButtonStyle(ButtonId, StyleId);
   bool setContainerStyle(ContainerId, StyleId);
   bool setInputStyle(InputId, StyleId);
@@ -316,6 +319,7 @@ public:
   void submitRenderCommands(Renderer &, Frame &, Target &, TextureManager &);
   bool processEvent(const SDL_Event &, SDL_Window *window = nullptr);
   ElementId hitTest(float x, float y);
+  std::optional<SDL_SystemCursor> resizeCursorAt(float x, float y);
   std::vector<UIEvent> drainEvents();
   const std::vector<Command> &commands() const { return commands_; }
   const Element *element(ElementId id) const { return elements_.tryGet(id); }
@@ -331,6 +335,12 @@ public:
   }
 
 private:
+  struct ResizeGrip {
+    ContainerId container{};
+    uint8_t edges = 0;
+  };
+  ResizeGrip resizeGripAt(float x, float y);
+  void setResizeCursor(std::optional<SDL_SystemCursor> cursor);
   bool valid(ComponentRef) const;
   ElementId attached(ComponentRef) const;
   void setAttached(ComponentRef, ElementId);
@@ -366,6 +376,8 @@ private:
   float lastMouseX_ = 0, lastMouseY_ = 0;
   float viewportW_ = 1024, viewportH_ = 768;
   SDL_Window *lastWindow_ = nullptr;
+  std::array<SDL_Cursor *, SDL_SYSTEM_CURSOR_COUNT> systemCursors_{};
+  SDL_Cursor *activeResizeCursor_ = nullptr;
   uint8_t dirty_ = Layout | Visual | InputDirty;
   bool measureDirty_ = true, commandsBuilt_ = false;
   uint64_t layoutPasses_ = 0;

@@ -18,6 +18,7 @@ struct App {
   GraphicsContext gpu;
   UIContext ui;
   ViewId menu{}, game{};
+  ElementId windowPlacement{};
   ResourceId skin{};
   bool init() {
     if (!gpu.init(1000, 700,
@@ -27,8 +28,8 @@ struct App {
     auto font = renderer.texts().loadFont(
         "ui",
         std::string(DUSKUI_ASSET_ROOT) +
-            "/external/duskgpu/assets/Legendary_Runes.ttf",
-        19);
+            "/external/duskgpu/assets/AvQest.ttf",
+        22);
     if (font == INVALID_FONT || !renderer.texts().createAtlas(font))
       return false;
     renderer.textures().load("skin", std::string(DUSKUI_ASSET_ROOT) +
@@ -47,8 +48,8 @@ struct App {
       setupGallery();
     else if (DUSKUI_SCENARIO == 4)
       setupInput();
-    else
-      setupWindow(DUSKUI_SCENARIO == 1);
+    else if (!setupWindow(DUSKUI_SCENARIO == 1))
+      return false;
     ui.changeView(menu);
     return true;
   }
@@ -77,10 +78,15 @@ struct App {
     ui.addButton(c, ui.createButton(std::move(text), action), l,
                  {x, y, w, h, ax, ay});
   }
-  void setupWindow(bool scroll) {
+  bool setupWindow(bool scroll) {
     auto root = ui.rootContainer(menu);
     auto win = ui.createContainer(650, 470);
-    ui.addInnerContainer(root, win, {90, 65, 650, 470});
+    auto placement = ui.addInnerContainer(root, win, {90, 65, 650, 470});
+    if (!placement) {
+      SDL_Log("Failed to place demo window");
+      return false;
+    }
+    windowPlacement = placement.value;
     ui.setContainerStyle(win, windowStyle());
     ui.setMargins(win, {58, 60, 26, 26});
     ui.setResizable(win, true);
@@ -107,7 +113,15 @@ struct App {
       label(win, "Drag the top bar to move; drag an edge to resize.", 20, 24,
             470);
       label(win, "Outer controls stay anchored to the border.", 20, 62, 460);
+      auto disabled = ui.createButton("Disabled", 4);
+      Style disabledStyle;
+      disabledStyle.normal = Color(.75f, .22f, .15f, 1);
+      disabledStyle.text = Color(.9f, .75f, .2f, 1);
+      ui.setButtonStyle(disabled, ui.createStyle(disabledStyle));
+      ui.setButtonEnabled(disabled, false);
+      ui.addButton(win, disabled, Layer::Inner, {20, 110, 140, 36});
     }
+    return true;
   }
   void setupMultiple() {
     auto root = ui.rootContainer(menu);
@@ -151,9 +165,10 @@ struct App {
   void events() {
     for (auto &e : ui.drainEvents()) {
       if (e.type == UIEventType::Click) {
-        if (e.actionId == 1)
-          SDL_Log("Close requested");
-        else if (e.actionId == 10)
+        if (e.actionId == 1) {
+          if (windowPlacement.valid() && ui.remove(windowPlacement))
+            windowPlacement = {};
+        } else if (e.actionId == 10)
           ui.changeView(game);
         else
           SDL_Log("Action %u", e.actionId);
@@ -198,7 +213,14 @@ SDL_AppResult SDL_AppIterate(void *state) {
   app.ui.submitRenderCommands(app.gpu.renderer(), *frame, target,
                               app.gpu.renderer().textures());
   target.endPass();
-  return app.gpu.renderer().render(*frame) ? SDL_APP_CONTINUE : SDL_APP_FAILURE;
+
+  if (!app.gpu.renderer().render(*frame)) {
+    return SDL_APP_FAILURE;
+  }
+
+  app.events();
+
+  return SDL_APP_CONTINUE;
 }
 void SDL_AppQuit(void *state, SDL_AppResult) {
   delete static_cast<App *>(state);
