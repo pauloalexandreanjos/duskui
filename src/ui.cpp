@@ -1106,6 +1106,30 @@ void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
     pop(commands_);
   };
   emitChildren(Layer::Inner);
+  if (c->scrollable && c->scrollMaxY > c->scrollMinY && content.w > 4 &&
+      content.h > 4) {
+    const float range = c->scrollMaxY - c->scrollMinY;
+    const float trackWidth = std::min(5.f, content.w - 4);
+    Rect track{content.x + content.w - trackWidth - 2, content.y + 2,
+               trackWidth, content.h - 4};
+    const float minThumb = std::min(16.f, track.h);
+    const float visibleFraction = content.h / (content.h + range);
+    const float thumbHeight =
+        std::min(track.h, std::max(minThumb, track.h * visibleFraction));
+    const float progress = (c->scrollY - c->scrollMinY) / range;
+    Rect thumb{track.x, track.y + (track.h - thumbHeight) * progress,
+               track.w, thumbHeight};
+    push(commands_, intersect(inherited, content));
+    Command bar;
+    bar.type = CommandType::DrawRect;
+    bar.rect = track;
+    bar.color = Color(.08f, .09f, .12f, 1);
+    commands_.push_back(bar);
+    bar.rect = thumb;
+    bar.color = Color(.55f, .60f, .68f, 1);
+    commands_.push_back(bar);
+    pop(commands_);
+  }
   emitChildren(Layer::Outer);
 }
 void UIContext::buildRenderCommands() {
@@ -1186,7 +1210,9 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
     if (c.type == CommandType::PushClip) {
       clipStack_.push_back(current);
       current = intersect(current, c.rect);
-      target.scissor(scale(current));
+      // Empty clips skip drawing; Target::scissor requires a positive area.
+      if (current.w > 0 && current.h > 0)
+        target.scissor(scale(current));
       continue;
     }
     if (c.type == CommandType::PopClip) {
@@ -1194,7 +1220,8 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
         current = clipStack_.back();
         clipStack_.pop_back();
       }
-      target.scissor(scale(current));
+      if (current.w > 0 && current.h > 0)
+        target.scissor(scale(current));
       continue;
     }
     if (current.w <= 0 || current.h <= 0)

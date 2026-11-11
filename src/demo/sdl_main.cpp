@@ -3,6 +3,7 @@
 #include <SDL3/SDL_main.h>
 #include <duskui/ui.hpp>
 #include <memory>
+#include <random>
 #include <string>
 
 #ifndef DUSKUI_SCENARIO
@@ -18,7 +19,8 @@ struct App {
   GraphicsContext gpu;
   UIContext ui;
   ViewId menu{}, game{};
-  ElementId windowPlacement{}, gameplayWindowPlacement{};
+  ElementId windowPlacement{}, gameplayWindowPlacement{},
+      scrollWindowPlacement{};
   LabelId gameplayButtonStatus{};
   ResourceId skin{}, gameplayImageResource{};
   StyleId buttonStyle{};
@@ -151,6 +153,8 @@ struct App {
     label(gameplay, "Gameplay", 30, 25, 300, 40);
     button(gameplay, "Open Components Window", 13, 200, 16, 300, 44,
            Layer::Outer);
+    button(gameplay, "Open Scroll Window", 18, 520, 16, 250, 44,
+           Layer::Outer);
     button(gameplay, "Main Menu", 12, 16, 16, 150, 44, Layer::Outer,
            Alignment::End);
   }
@@ -202,6 +206,57 @@ struct App {
     label(panel, "Container: a nested panel", 16, 14, 400);
     label(panel, "Drag the title bar or resize the window at its edges.", 16,
           48, 560);
+    return true;
+  }
+  bool setupScrollWindow() {
+    if (!gameplayImageResource.valid())
+      return false;
+    auto win = ui.createContainer(720, 520);
+    auto placement = ui.addInnerContainer(
+        ui.rootContainer(game), win,
+        {0, 0, 720, 520, Alignment::Center, Alignment::Center});
+    if (!placement) {
+      SDL_Log("Failed to place scroll window");
+      return false;
+    }
+    scrollWindowPlacement = placement.value;
+    ui.setContainerStyle(win, windowStyle());
+    ui.setMargins(win, {56, 20, 24, 24});
+    ui.setScrollable(win, true);
+    ui.setResizable(win, true);
+    ui.setDraggable(win, true);
+    ui.setDragRegion(win, {0, 0, 0, 56});
+    label(win, "Scrollable Gallery", 24, 14, 420, 30, Layer::Outer);
+    button(win, "X", 19, 18, 10, 42, 34, Layer::Outer, Alignment::End);
+
+    constexpr const char *notes[] = {
+        "A long list of labels and images.",
+        "Each picture uses the same texture resource.",
+        "The image positions change when reopened.",
+        "Use the wheel to explore the content below.",
+        "The title bar stays in place while scrolling.",
+        "Drag this window or resize it at an edge.",
+    };
+    std::mt19937 random{std::random_device{}()};
+    std::uniform_int_distribution<int> horizontalShift(-10, 10);
+    std::uniform_int_distribution<int> verticalPosition(24, 42);
+    std::uniform_int_distribution<int> imageCount(1, 2);
+    for (int i = 0; i < 12; ++i) {
+      auto row = ui.createContainer(640, 174);
+      ui.setContainerStyle(
+          row, panelStyle(Color(.11f, .15f + .015f * (i % 3), .21f, 1)));
+      ui.addInnerContainer(win, row, {16, 16.f + i * 190.f, 640, 174});
+      label(row, "Gallery entry " + std::to_string(i + 1), 20, 18, 390, 30);
+      label(row, notes[i % 6], 20, 61, 405, 30);
+      label(row, "Scroll down for the next entry.", 20, 105, 390, 30);
+      for (int picture = 0, count = imageCount(random); picture < count;
+           ++picture) {
+        auto image = ui.createImage(gameplayImageResource);
+        ui.addImage(row, image, Layer::Inner,
+                    {float(440 + picture * 86 + horizontalShift(random)),
+                     float(verticalPosition(random)), 60, 114});
+      }
+    }
     return true;
   }
   void setupGameplayPanels() {
@@ -275,7 +330,13 @@ struct App {
           }
         } else if (e.actionId == 15)
           ui.setLabelText(gameplayButtonStatus, "Button: clicked!");
-        else
+        else if (e.actionId == 18) {
+          if (!scrollWindowPlacement.valid())
+            setupScrollWindow();
+        } else if (e.actionId == 19) {
+          if (scrollWindowPlacement.valid() && ui.remove(scrollWindowPlacement))
+            scrollWindowPlacement = {};
+        } else
           SDL_Log("Action %u", e.actionId);
       } else if (e.type == UIEventType::ValueChanged)
         SDL_Log("Value changed");

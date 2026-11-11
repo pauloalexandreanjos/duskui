@@ -127,6 +127,52 @@ static void scrollAndCommands() {
   assert(near(ui.element(a.value)->rect.x, cachedRect.x));
   assert(near(ui.element(a.value)->rect.y, cachedRect.y));
 }
+static void scrollbarCommands() {
+  UIContext ui;
+  auto root = ui.rootContainer(ui.createView("scrollbar"));
+  auto panel = ui.createContainer(100, 100);
+  assert(ui.addInnerContainer(root, panel, {10, 10, 100, 100}));
+  assert(ui.setScrollable(panel, true));
+  auto farLabel = ui.addLabel(panel, ui.createLabel("far"), Layer::Inner,
+                              {0, 180, 40, 20});
+  assert(farLabel);
+
+  auto scrollbar = [&]() {
+    ui.buildRenderCommands();
+    Rect track{}, thumb{};
+    int tracks = 0, thumbs = 0;
+    for (const auto &command : ui.commands()) {
+      if (command.type != CommandType::DrawRect)
+        continue;
+      if (near(command.color.red(), .08f) &&
+          near(command.color.green(), .09f) &&
+          near(command.color.blue(), .12f)) {
+        track = command.rect;
+        ++tracks;
+      } else if (near(command.color.red(), .55f) &&
+                 near(command.color.green(), .60f) &&
+                 near(command.color.blue(), .68f)) {
+        thumb = command.rect;
+        ++thumbs;
+      }
+    }
+    assert(tracks == 1 && thumbs == 1);
+    return std::pair{track, thumb};
+  };
+
+  auto [track, topThumb] = scrollbar();
+  assert(track.x > ui.container(panel)->content.x + 80);
+  assert(near(topThumb.y, track.y) && topThumb.h < track.h);
+  assert(ui.setScroll(panel, 0, ui.container(panel)->scrollMaxY));
+  auto [bottomTrack, bottomThumb] = scrollbar();
+  assert(near(bottomTrack.y, track.y));
+  assert(near(bottomThumb.y + bottomThumb.h, track.y + track.h));
+  assert(ui.remove(farLabel.value));
+  ui.buildRenderCommands();
+  for (const auto &command : ui.commands())
+    assert(command.type != CommandType::DrawRect ||
+           !near(command.color.red(), .55f));
+}
 static void alignmentAndResizeTests() {
   UIContext ui;
   auto v = ui.createView("gallery");
@@ -671,6 +717,7 @@ int main() {
   hierarchyAndLayout();
   alignmentAndResizeTests();
   scrollAndCommands();
+  scrollbarCommands();
   wheelAndClipTests();
   interactionResizeTests();
   resizeCursorTests();
