@@ -943,16 +943,18 @@ void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
                                                 : CommandType::DrawRasterText;
         t.textTexture = rasterizedText;
         t.centered = ref.type == ComponentType::Button;
+        float textInsetY = std::max(0.f, (r.h - 20) * .5f);
         t.rect = t.centered
                      ? r
-                     : Rect{r.x + 5, r.y + std::max(0.f, (r.h - 20) * .5f),
-                            std::max(0.f, r.w - 10), r.h};
+                     : Rect{r.x + 5, r.y + textInsetY,
+                            std::max(0.f, r.w - 10), r.h - textInsetY};
         t.color = s ? s->text : Color::white();
         if (disabledButton)
           t.color = grayscale(t.color);
         t.grayscale = disabledButton && rasterizedText != INVALID_TEXT;
         if (ref.type == ComponentType::Input) {
           auto *p = inputs_.tryGet({ref.index, ref.generation});
+          t.input = {ref.index, ref.generation};
           t.editable = focused;
           t.cursor = p->cursor;
           t.anchor = p->anchor;
@@ -1103,11 +1105,24 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
                 0, std::min(bytes, c.text.size())))
             .w;
       };
+      float scrollX = 0;
+      if (auto *input = inputs_.tryGet(c.input)) {
+        const float available = c.rect.w * scaleX;
+        const float textWidth = renderer.measureTextGlyphs(c.text).w;
+        const float caret = c.placeholder ? 0 : prefixWidth(c.cursor);
+        const float maxScroll = std::max(0.f, textWidth - available + 1);
+        scrollX = std::clamp(input->scrollX, 0.f, maxScroll);
+        if (caret < scrollX)
+          scrollX = caret;
+        else if (caret - scrollX > available - 1)
+          scrollX = caret - std::max(0.f, available - 1);
+        input->scrollX = scrollX = std::clamp(scrollX, 0.f, maxScroll);
+      }
       if (c.editable && !c.placeholder && c.cursor != c.anchor) {
-        float x0 =
-            c.rect.x * scaleX + prefixWidth(std::min(c.cursor, c.anchor));
-        float x1 =
-            c.rect.x * scaleX + prefixWidth(std::max(c.cursor, c.anchor));
+        float x0 = c.rect.x * scaleX +
+                   prefixWidth(std::min(c.cursor, c.anchor)) - scrollX;
+        float x1 = c.rect.x * scaleX +
+                   prefixWidth(std::max(c.cursor, c.anchor)) - scrollX;
         target.scissor(scale(textClip));
         renderer.drawRect(target,
                           {x0, c.rect.y * scaleY + 3, std::max(0.f, x1 - x0),
@@ -1116,7 +1131,8 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
         target.scissor(scale(current));
       }
       Rect textBounds = scale(c.rect);
-      int textX = int(textBounds.x), textY = int(textBounds.y);
+      int textX = int(std::lround(textBounds.x - scrollX)),
+          textY = int(textBounds.y);
       if (c.centered) {
         Size textSize = renderer.measureTextGlyphs(c.text);
         textX =
@@ -1128,7 +1144,8 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
                               scale(textClip), c.color);
       if (c.editable) {
         float x =
-            c.rect.x * scaleX + (c.placeholder ? 0 : prefixWidth(c.cursor));
+            c.rect.x * scaleX + (c.placeholder ? 0 : prefixWidth(c.cursor)) -
+            scrollX;
         target.scissor(scale(textClip));
         renderer.drawRect(
             target,

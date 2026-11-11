@@ -418,6 +418,17 @@ static void inputTests() {
   up.button.x = 110;
   ui.processEvent(down);
   ui.processEvent(up);
+  ui.buildRenderCommands();
+  bool caretWithinField = false;
+  for (const auto &command : ui.commands()) {
+    if (command.type != CommandType::DrawText || !command.editable)
+      continue;
+    const Rect fieldRect = ui.element(field.value)->rect;
+    caretWithinField = command.rect.y + 3 >= fieldRect.y &&
+                       command.rect.y + command.rect.h - 3 <=
+                           fieldRect.y + fieldRect.h;
+  }
+  assert(caretWithinField);
   SDL_Event text{};
   text.type = SDL_EVENT_TEXT_INPUT;
   text.text.text = "abc";

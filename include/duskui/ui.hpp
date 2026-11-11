@@ -214,6 +214,8 @@ struct Label {
 struct Input {
   std::string text, composition, placeholder;
   size_t cursor = 0, anchor = 0, maxBytes = 1024;
+  // Horizontal offset in target pixels, updated while rendering.
+  float scrollX = 0;
   StyleId style{};
   ElementId placement{};
   bool readOnly = false;
@@ -255,6 +257,7 @@ struct Command {
   Rect rect{}, source{};
   Color color = Color::white();
   ResourceId resource{};
+  InputId input{};
   NineSlice nineSlice{};
   TextId textTexture = INVALID_TEXT;
   std::string text;
