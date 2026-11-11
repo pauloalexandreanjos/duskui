@@ -9,6 +9,7 @@ add_library(duskui_ui STATIC src/ui.cpp)
 add_library(DuskUI::UI ALIAS duskui_ui)
 target_include_directories(duskui_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(duskui_ui PUBLIC DuskGPU::DuskGPU)
+target_compile_definitions(duskui_ui PRIVATE $<$<CONFIG:Debug>:SHOW_DEBUG_OUTLINES>)
 
 function(duskui_demo name scenario)
   add_executable(${name} src/demo/sdl_main.cpp)

@@ -1164,6 +1164,49 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
     } catch (...) {
     }
   }
+#ifdef SHOW_DEBUG_OUTLINES
+  if (auto *view = views_.tryGet(active_); view && view->enabled) {
+    auto drawOutlines = [&](auto &&self, ContainerId id, Rect inherited,
+                            int depth) -> void {
+      if (depth > 128)
+        return;
+      auto *container = containers_.tryGet(id);
+      if (!container)
+        return;
+      Rect clip = intersect(inherited, container->outer);
+      if (clip.w <= 0 || clip.h <= 0)
+        return;
+
+      target.scissor(scale(clip));
+      renderer.drawRectOutline(target, scale(container->content),
+                               Color(1, 0, 0, 1));
+      if (container->m_draggable)
+        renderer.drawRectOutline(target, scale(dragHandle(*container)),
+                                 Color(0, 1, 0, 1));
+
+      for (Layer layer : {Layer::Inner, Layer::Outer}) {
+        Rect childClip = layer == Layer::Inner
+                             ? intersect(inherited, container->content)
+                             : inherited;
+        uint16_t count = layer == Layer::Inner ? container->innerCount
+                                               : container->outerCount;
+        for (size_t i = 0; i < count; ++i) {
+          ElementId elementId = layer == Layer::Inner
+                                    ? container->innerElements[i]
+                                    : container->outerElements[i];
+          auto *element = elements_.tryGet(elementId);
+          if (!element || !element->placement.visible ||
+              element->component.type != ComponentType::Container)
+            continue;
+          self(self, {element->component.index, element->component.generation},
+               childClip, depth + 1);
+        }
+      }
+    };
+    drawOutlines(drawOutlines, view->rootContainer,
+                 viewport(viewportW_, viewportH_), 0);
+  }
+#endif
   target.disableScissor();
 }
 ElementId UIContext::hitContainer(ContainerId id, float x, float y,

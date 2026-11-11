@@ -18,8 +18,9 @@ struct App {
   GraphicsContext gpu;
   UIContext ui;
   ViewId menu{}, game{};
-  ElementId windowPlacement{};
-  ResourceId skin{};
+  ElementId windowPlacement{}, gameplayWindowPlacement{};
+  LabelId gameplayButtonStatus{};
+  ResourceId skin{}, gameplayImageResource{};
   StyleId buttonStyle{};
   FontId fontId = INVALID_FONT;
   bool init() {
@@ -148,8 +149,57 @@ struct App {
     button(root, "Gameplay", 10, 16, 16, 150, 44, Layer::Outer);
     auto gameplay = ui.rootContainer(game);
     label(gameplay, "Gameplay", 30, 25, 300, 40);
+    button(gameplay, "Open Components Window", 13, 200, 16, 300, 44,
+           Layer::Outer);
     button(gameplay, "Main Menu", 12, 16, 16, 150, 44, Layer::Outer,
            Alignment::End);
+  }
+  bool setupGameplayWindow() {
+    auto win = ui.createContainer(700, 500);
+    auto placement = ui.addInnerContainer(
+        ui.rootContainer(game), win,
+        {0, 0, 700, 500, Alignment::Center, Alignment::Center});
+    if (!placement) {
+      SDL_Log("Failed to place components window");
+      return false;
+    }
+    gameplayWindowPlacement = placement.value;
+    ui.setContainerStyle(win, windowStyle());
+    ui.setMargins(win, {54, 20, 20, 20});
+    ui.setResizable(win, true);
+    ui.setDraggable(win, true);
+    ui.setDragRegion(win, {0, 0, 0, 54});
+    label(win, "UI Components", 24, 14, 350, 30, Layer::Outer);
+    button(win, "X", 14, 18, 10, 42, 34, Layer::Outer, Alignment::End);
+
+    label(win, "Label: static text", 20, 18, 300);
+    button(win, "Click me", 15, 20, 60, 130, 38, Layer::Inner);
+    auto disabled = ui.createButton("Disabled", 16);
+    ui.setButtonStyle(disabled, buttonStyle);
+    ui.setButtonEnabled(disabled, false);
+    ui.addButton(win, disabled, Layer::Inner, {166, 60, 130, 38});
+    gameplayButtonStatus = ui.createLabel("Button: ready");
+    ui.addLabel(win, gameplayButtonStatus, Layer::Inner, {310, 66, 260, 28});
+
+    label(win, "Input", 20, 118, 200);
+    ui.addInput(win, ui.createInput("Type here"), Layer::Inner,
+                {20, 150, 290, 42});
+    label(win, "Combo", 20, 211, 200);
+    ui.addCombo(win, ui.createCombo({"First", "Second", "Third"}, 17),
+                Layer::Inner, {20, 243, 290, 42});
+
+    label(win, "Image", 460, 18, 160);
+    if (gameplayImageResource.valid())
+      ui.addImage(win, ui.createImage(gameplayImageResource), Layer::Inner,
+                  {470, 54, 107, 204});
+
+    auto panel = ui.createContainer(620, 94);
+    ui.setContainerStyle(panel, panelStyle(Color(.12f, .18f, .24f, 1)));
+    ui.addInnerContainer(win, panel, {20, 310, 620, 94});
+    label(panel, "Container: a nested panel", 16, 14, 400);
+    label(panel, "Drag the title bar or resize the window at its edges.", 16,
+          48, 560);
+    return true;
   }
   void setupGameplayPanels() {
     auto gameplay = ui.rootContainer(game);
@@ -166,7 +216,8 @@ struct App {
     auto &texture = gpu.renderer().textures().access(textureId);
     float width = float(texture.getWidth());
     float height = float(texture.getHeight());
-    auto image = ui.createImage(ui.createResource(textureId, {}));
+    gameplayImageResource = ui.createResource(textureId, {});
+    auto image = ui.createImage(gameplayImageResource);
     return bool(ui.addImage(
         ui.rootContainer(game), image, Layer::Inner,
         {0, 0, width, height, Alignment::Center, Alignment::Center}));
@@ -208,6 +259,17 @@ struct App {
             setupWindow(DUSKUI_SCENARIO == 1);
         } else if (e.actionId == 12)
           ui.changeView(menu);
+        else if (e.actionId == 13) {
+          if (!gameplayWindowPlacement.valid())
+            setupGameplayWindow();
+        } else if (e.actionId == 14) {
+          if (gameplayWindowPlacement.valid() &&
+              ui.remove(gameplayWindowPlacement)) {
+            gameplayWindowPlacement = {};
+            gameplayButtonStatus = {};
+          }
+        } else if (e.actionId == 15)
+          ui.setLabelText(gameplayButtonStatus, "Button: clicked!");
         else
           SDL_Log("Action %u", e.actionId);
       } else if (e.type == UIEventType::ValueChanged)
