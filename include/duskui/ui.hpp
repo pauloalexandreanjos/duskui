@@ -223,7 +223,7 @@ struct Input {
 struct Combo {
   std::vector<std::string> items;
   std::vector<TextId> rasterizedItems;
-  size_t selected = 0;
+  size_t selected = 0, highlighted = 0, firstVisible = 0, visibleLines = 5;
   uint32_t actionId = 0;
   StyleId style{};
   ElementId placement{};
@@ -283,7 +283,8 @@ public:
   ButtonId createButton(std::string text, uint32_t actionId = 0);
   LabelId createLabel(std::string text);
   InputId createInput(std::string placeholder = {});
-  ComboId createCombo(std::vector<std::string> items, uint32_t actionId = 0);
+  ComboId createCombo(std::vector<std::string> items, uint32_t actionId = 0,
+                      size_t visibleLines = 5);
   ImageId createImage(ResourceId resource);
   StyleId createStyle(Style style = {});
   ResourceId createResource(TextureId texture, Rect source);
@@ -360,6 +361,7 @@ public:
   const Button *button(ButtonId id) const { return buttons_.tryGet(id); }
   const Image *image(ImageId id) const { return images_.tryGet(id); }
   const Input *input(InputId id) const { return inputs_.tryGet(id); }
+  const Combo *combo(ComboId id) const { return combos_.tryGet(id); }
   uint64_t layoutPasses() const { return layoutPasses_; }
   void forceLayout() {
     measureDirty_ = true;
@@ -379,6 +381,12 @@ private:
   void destroyComponent(ComponentRef);
   void layoutContainer(ContainerId, Rect, Rect, int depth);
   void emitContainer(ContainerId, Rect, int depth);
+  void emitComboPopup();
+  size_t comboVisibleRows(ComboId) const;
+  Rect comboPopupRect(ComboId) const;
+  std::optional<size_t> comboOptionAt(float x, float y) const;
+  void showCombo(ComboId);
+  void closeCombo();
   ElementId hitContainer(ContainerId, float, float, Rect, int depth) const;
   void setFocus(ElementId, SDL_Window *);
   void setHover(ElementId);
@@ -401,6 +409,8 @@ private:
   ComponentPool<Resource, ResourceTag> resources_;
   ViewId active_{};
   ElementId focused_{}, hovered_{}, captured_{};
+  ComboId openCombo_{};
+  std::optional<size_t> hoveredOption_, pressedOption_;
   ContainerId resizing_{};
   ContainerId dragging_{};
   uint8_t resizeEdges_ = 0;

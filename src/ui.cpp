@@ -118,6 +118,7 @@ ViewId UIContext::createView(std::string name) {
 bool UIContext::changeView(ViewId id) {
   if (!views_.contains(id))
     return false;
+  closeCombo();
   setResizeCursor(std::nullopt);
   setFocus({}, lastWindow_);
   active_ = id;
@@ -134,6 +135,7 @@ bool UIContext::setViewEnabled(ViewId id, bool enabled) {
     return false;
   v->enabled = enabled;
   if (!enabled && id == active_) {
+    closeCombo();
     setResizeCursor(std::nullopt);
     setFocus({}, lastWindow_);
     hovered_ = {};
@@ -153,6 +155,7 @@ bool UIContext::destroyView(ViewId id) {
   if (!v)
     return false;
   if (active_ == id) {
+    closeCombo();
     setResizeCursor(std::nullopt);
     setFocus({}, lastWindow_);
   }
@@ -197,10 +200,12 @@ InputId UIContext::createInput(std::string s) {
   i.placeholder = std::move(s);
   return inputs_.create(std::move(i));
 }
-ComboId UIContext::createCombo(std::vector<std::string> s, uint32_t a) {
+ComboId UIContext::createCombo(std::vector<std::string> s, uint32_t a,
+                               size_t visibleLines) {
   Combo c;
   c.items = std::move(s);
   c.actionId = a;
+  c.visibleLines = std::max(size_t(1), visibleLines);
   auto id = combos_.create(std::move(c));
   staticTextPending_ = true;
   return id;
@@ -338,6 +343,9 @@ Result<ElementId> UIContext::add(ContainerId parent, ComponentRef child,
   return {id, Error::None};
 }
 void UIContext::clearInteraction(ElementId id) {
+  if (auto *combo = combos_.tryGet(openCombo_);
+      combo && combo->placement == id)
+    closeCombo();
   if (hovered_ == id)
     hovered_ = {};
   if (focused_ == id)
@@ -364,6 +372,9 @@ void UIContext::clearSubtreeInteraction(ElementId ancestor) {
     }
     return false;
   };
+  if (auto *combo = combos_.tryGet(openCombo_);
+      combo && belongs(combo->placement))
+    closeCombo();
   if (belongs(hovered_))
     hovered_ = {};
   if (belongs(captured_)) {
@@ -809,6 +820,127 @@ static void pop(std::vector<Command> &out) {
   c.type = CommandType::PopClip;
   out.push_back(std::move(c));
 }
+void UIContext::closeCombo() {
+  if (auto *combo = combos_.tryGet(openCombo_))
+    combo->open = false;
+  openCombo_ = {};
+  hoveredOption_.reset();
+  pressedOption_.reset();
+  dirty_ |= Visual;
+}
+void UIContext::showCombo(ComboId id) {
+  update();
+  auto *combo = combos_.tryGet(id);
+  if (!combo || comboVisibleRows(id) == 0)
+    return;
+  closeCombo();
+  combo = combos_.tryGet(id);
+  openCombo_ = id;
+  combo->open = true;
+  combo->highlighted = std::min(combo->selected, combo->items.size() - 1);
+  size_t rows = comboVisibleRows(id);
+  combo->firstVisible = std::min(combo->highlighted, combo->items.size() - rows);
+  dirty_ |= Visual;
+}
+size_t UIContext::comboVisibleRows(ComboId id) const {
+  auto *combo = combos_.tryGet(id);
+  auto *element = combo ? elements_.tryGet(combo->placement) : nullptr;
+  if (!combo || !element || !element->placement.visible ||
+      !element->placement.enabled || combo->items.empty() ||
+      element->rect.w <= 0 || element->rect.h <= 0)
+    return 0;
+  float below = viewportH_ - element->rect.y - element->rect.h;
+  if (below <= 0)
+    return 0;
+  size_t fit = std::max(size_t(1), size_t(below / element->rect.h));
+  return std::min({combo->visibleLines, combo->items.size(), fit});
+}
+Rect UIContext::comboPopupRect(ComboId id) const {
+  auto *combo = combos_.tryGet(id);
+  auto *element = combo ? elements_.tryGet(combo->placement) : nullptr;
+  size_t rows = comboVisibleRows(id);
+  if (!combo || !combo->open || rows == 0)
+    return {};
+  return {element->rect.x, element->rect.y + element->rect.h,
+          element->rect.w, element->rect.h * float(rows)};
+}
+std::optional<size_t> UIContext::comboOptionAt(float x, float y) const {
+  Rect popup = comboPopupRect(openCombo_);
+  if (!inside(intersect(popup, viewport(viewportW_, viewportH_)), x, y))
+    return std::nullopt;
+  auto *combo = combos_.tryGet(openCombo_);
+  auto *element = elements_.tryGet(combo->placement);
+  size_t rows = comboVisibleRows(openCombo_);
+  size_t first = std::min(combo->firstVisible, combo->items.size() - rows);
+  size_t row = size_t((y - popup.y) / element->rect.h);
+  size_t option = first + row;
+  return option < combo->items.size() ? std::optional<size_t>(option)
+                                       : std::nullopt;
+}
+void UIContext::emitComboPopup() {
+  auto *combo = combos_.tryGet(openCombo_);
+  Rect popup = comboPopupRect(openCombo_);
+  if (!combo || popup.w <= 0 || popup.h <= 0)
+    return;
+  auto *element = elements_.tryGet(combo->placement);
+  auto *style = styles_.tryGet(combo->style);
+  size_t rows = comboVisibleRows(openCombo_);
+  size_t first = std::min(combo->firstVisible, combo->items.size() - rows);
+  push(commands_, intersect(popup, viewport(viewportW_, viewportH_)));
+  Command border;
+  border.type = CommandType::DrawRect;
+  border.rect = popup;
+  border.color = Color(.04f, .05f, .07f, 1);
+  commands_.push_back(border);
+  for (size_t row = 0; row < rows; ++row) {
+    size_t option = first + row;
+    Rect r{popup.x + 1, popup.y + float(row) * element->rect.h + 1,
+           std::max(0.f, popup.w - 2), std::max(0.f, element->rect.h - 1)};
+    Command background;
+    background.type = CommandType::DrawRect;
+    background.rect = r;
+    if (pressedOption_ == option)
+      background.color = style ? style->pressed : Color(.12f, .30f, .48f, 1);
+    else if (hoveredOption_ == option || combo->highlighted == option)
+      background.color = style ? style->hover : Color(.29f, .29f, .35f, 1);
+    else if (combo->selected == option)
+      background.color = style ? style->focused : Color(.25f, .30f, .40f, 1);
+    else
+      background.color = style ? style->normal : Color(.22f, .22f, .27f, 1);
+    commands_.push_back(background);
+    if (combo->items[option].empty())
+      continue;
+    Command text;
+    text.type = option < combo->rasterizedItems.size() &&
+                        combo->rasterizedItems[option] != INVALID_TEXT
+                    ? CommandType::DrawRasterText
+                    : CommandType::DrawText;
+    text.text = combo->items[option];
+    if (option < combo->rasterizedItems.size())
+      text.textTexture = combo->rasterizedItems[option];
+    float insetY = std::max(0.f, (r.h - 20) * .5f);
+    text.rect = {r.x + 5, r.y + insetY, std::max(0.f, r.w - 10),
+                 r.h - insetY};
+    text.color = style ? style->text : Color::white();
+    commands_.push_back(std::move(text));
+  }
+  if (combo->items.size() > rows) {
+    Rect track{popup.x + popup.w - 5, popup.y + 2, 3,
+               std::max(0.f, popup.h - 4)};
+    Command bar;
+    bar.type = CommandType::DrawRect;
+    bar.rect = track;
+    bar.color = Color(.08f, .09f, .12f, 1);
+    commands_.push_back(bar);
+    bar.rect.h = std::min(track.h, std::max(10.f, track.h * float(rows) /
+                                                        combo->items.size()));
+    bar.rect.y = track.y + (track.h - bar.rect.h) * float(first) /
+                               float(combo->items.size() - rows);
+    bar.color = Color(.55f, .60f, .68f, 1);
+    commands_.push_back(bar);
+  }
+  pop(commands_);
+}
 void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
   if (depth > 128)
     return;
@@ -984,6 +1116,8 @@ void UIContext::buildRenderCommands() {
   auto *v = views_.tryGet(active_);
   if (v && v->enabled)
     emitContainer(v->rootContainer, viewport(viewportW_, viewportH_), 0);
+  if (v && v->enabled)
+    emitComboPopup();
   dirty_ &= ~Visual;
   commandsBuilt_ = true;
 }
@@ -1271,6 +1405,8 @@ ElementId UIContext::hitTest(float x, float y) {
   auto *v = views_.tryGet(active_);
   if (!v || !v->enabled)
     return {};
+  if (comboOptionAt(x, y))
+    return combos_.tryGet(openCombo_)->placement;
   return hitContainer(v->rootContainer, x, y, viewport(viewportW_, viewportH_),
                       0);
 }
@@ -1330,6 +1466,9 @@ std::optional<SDL_SystemCursor> UIContext::resizeCursorAt(float x, float y) {
 void UIContext::setFocus(ElementId id, SDL_Window *window) {
   if (focused_ == id)
     return;
+  if (auto *combo = combos_.tryGet(openCombo_);
+      combo && combo->placement != id)
+    closeCombo();
   if (auto *old = elements_.tryGet(focused_)) {
     events_.push_back({UIEventType::FocusLost, old->component, 0});
   }
@@ -1477,6 +1616,20 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
       }
       return true;
     }
+    if (openCombo_.valid()) {
+      auto option = comboOptionAt(ev.motion.x, ev.motion.y);
+      if (option != hoveredOption_) {
+        hoveredOption_ = option;
+        if (option)
+          combos_.tryGet(openCombo_)->highlighted = *option;
+        dirty_ |= Visual;
+      }
+      if (option) {
+        setResizeCursor(std::nullopt);
+        setHover(combos_.tryGet(openCombo_)->placement);
+        return true;
+      }
+    }
     auto resizeCursor = resizeCursorAt(ev.motion.x, ev.motion.y);
     setResizeCursor(resizeCursor);
     setHover(hitTest(ev.motion.x, ev.motion.y));
@@ -1484,6 +1637,25 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
   }
   if (ev.type == SDL_EVENT_MOUSE_WHEEL) {
     update();
+    if (openCombo_.valid() && ev.wheel.y != 0 &&
+        comboOptionAt(lastMouseX_, lastMouseY_)) {
+      auto *combo = combos_.tryGet(openCombo_);
+      size_t rows = comboVisibleRows(openCombo_);
+      size_t maxFirst = combo->items.size() - rows;
+      combo->firstVisible = std::min(combo->firstVisible, maxFirst);
+      size_t steps = std::max(size_t(1), size_t(std::abs(ev.wheel.y)));
+      if (ev.wheel.y > 0)
+        combo->firstVisible = steps > combo->firstVisible
+                                  ? 0
+                                  : combo->firstVisible - steps;
+      else
+        combo->firstVisible = std::min(maxFirst, combo->firstVisible + steps);
+      hoveredOption_ = comboOptionAt(lastMouseX_, lastMouseY_);
+      if (hoveredOption_)
+        combo->highlighted = *hoveredOption_;
+      dirty_ |= Visual;
+      return true;
+    }
     auto *view = views_.tryGet(active_);
     if (!view)
       return false;
@@ -1524,7 +1696,18 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
       ev.button.button == SDL_BUTTON_LEFT) {
     lastMouseX_ = ev.button.x;
     lastMouseY_ = ev.button.y;
+    update();
+    if (auto option = comboOptionAt(lastMouseX_, lastMouseY_)) {
+      pressedOption_ = option;
+      hoveredOption_ = option;
+      combos_.tryGet(openCombo_)->highlighted = *option;
+      dirty_ |= Visual;
+      return true;
+    }
     ElementId hit = hitTest(lastMouseX_, lastMouseY_);
+    if (auto *combo = combos_.tryGet(openCombo_);
+        combo && hit != combo->placement)
+      closeCombo();
     setHover(hit);
     auto *view = views_.tryGet(active_);
     ResizeGrip grip = resizeGripAt(lastMouseX_, lastMouseY_);
@@ -1620,6 +1803,23 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
   }
   if (ev.type == SDL_EVENT_MOUSE_BUTTON_UP &&
       ev.button.button == SDL_BUTTON_LEFT) {
+    if (pressedOption_) {
+      auto option = comboOptionAt(ev.button.x, ev.button.y);
+      if (option == pressedOption_) {
+        auto *combo = combos_.tryGet(openCombo_);
+        if (combo && combo->selected != *option) {
+          combo->selected = *option;
+          events_.push_back({UIEventType::ValueChanged,
+                             componentRef(ComponentType::Combo, openCombo_),
+                             combo->actionId});
+        }
+        closeCombo();
+      } else {
+        pressedOption_.reset();
+        dirty_ |= Visual;
+      }
+      return true;
+    }
     if (dragging_.valid()) {
       dragging_ = {};
       captured_ = {};
@@ -1648,8 +1848,11 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
       } else if (ref.type == ComponentType::Combo) {
         auto *c = combos_.tryGet({ref.index, ref.generation});
         if (c && !c->items.empty()) {
-          c->selected = (c->selected + 1) % c->items.size();
-          events_.push_back({UIEventType::ValueChanged, ref, c->actionId});
+          ComboId id{ref.index, ref.generation};
+          if (openCombo_ == id)
+            closeCombo();
+          else
+            showCombo(id);
         }
       } else if (ref.type == ComponentType::Input) {
         auto *in = inputs_.tryGet({ref.index, ref.generation});
@@ -1759,16 +1962,53 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
         events_.push_back({UIEventType::Click, e->component, b->actionId});
       return true;
     }
-    if (e->component.type == ComponentType::Combo &&
-        (ev.key.key == SDLK_RETURN || ev.key.key == SDLK_SPACE)) {
-      auto *c = combos_.tryGet({e->component.index, e->component.generation});
-      if (c && !c->items.empty()) {
-        c->selected = (c->selected + 1) % c->items.size();
-        events_.push_back(
-            {UIEventType::ValueChanged, e->component, c->actionId});
-        dirty_ |= Visual;
+    if (e->component.type == ComponentType::Combo) {
+      ComboId id{e->component.index, e->component.generation};
+      auto *combo = combos_.tryGet(id);
+      if (!combo || combo->items.empty())
+        return false;
+      if (ev.key.key == SDLK_ESCAPE && openCombo_ == id) {
+        closeCombo();
+        return true;
       }
-      return true;
+      if (ev.key.key == SDLK_RETURN || ev.key.key == SDLK_SPACE) {
+        if (openCombo_ != id)
+          showCombo(id);
+        else {
+          if (combo->selected != combo->highlighted) {
+            combo->selected = combo->highlighted;
+            events_.push_back(
+                {UIEventType::ValueChanged, e->component, combo->actionId});
+          }
+          closeCombo();
+        }
+        return true;
+      }
+      if (ev.key.key == SDLK_UP || ev.key.key == SDLK_DOWN) {
+        if (openCombo_ != id)
+          showCombo(id);
+        else if (ev.key.key == SDLK_UP)
+          combo->highlighted = combo->highlighted == 0
+                                   ? 0
+                                   : combo->highlighted - 1;
+        else
+          combo->highlighted =
+              std::min(combo->highlighted + 1, combo->items.size() - 1);
+        hoveredOption_.reset();
+        size_t rows = comboVisibleRows(id);
+        if (rows == 0) {
+          closeCombo();
+          return true;
+        }
+        combo->firstVisible =
+            std::min(combo->firstVisible, combo->items.size() - rows);
+        if (combo->highlighted < combo->firstVisible)
+          combo->firstVisible = combo->highlighted;
+        else if (combo->highlighted >= combo->firstVisible + rows)
+          combo->firstVisible = combo->highlighted - rows + 1;
+        dirty_ |= Visual;
+        return true;
+      }
     }
     if (e->component.type == ComponentType::Input) {
       auto *in = inputs_.tryGet({e->component.index, e->component.generation});

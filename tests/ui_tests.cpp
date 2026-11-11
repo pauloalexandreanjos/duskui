@@ -442,6 +442,108 @@ static void inputTests() {
   assert(ui.remove(field.value));
   assert(!ui.input(input));
 }
+static void comboPopupTests() {
+  UIContext ui;
+  ui.setViewport(400, 400);
+  auto root = ui.rootContainer(ui.createView("combo popup"));
+  auto behind = ui.addButton(root, ui.createButton("Behind", 9), Layer::Outer,
+                             {20, 54, 120, 120});
+  assert(behind);
+  auto combo = ui.createCombo({"Choice 0", "Choice 1", "Choice 2", "Choice 3",
+                               "Choice 4", "Choice 5", "Choice 6"},
+                              77);
+  auto placed = ui.addCombo(root, combo, Layer::Inner, {20, 30, 120, 24});
+  assert(placed && ui.combo(combo)->visibleLines == 5);
+  auto click = [&](float x, float y) {
+    SDL_Event down{};
+    down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    down.button.button = SDL_BUTTON_LEFT;
+    down.button.x = x;
+    down.button.y = y;
+    assert(ui.processEvent(down));
+    SDL_Event up{};
+    up.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    up.button.button = SDL_BUTTON_LEFT;
+    up.button.x = x;
+    up.button.y = y;
+    assert(ui.processEvent(up));
+  };
+  click(25, 40);
+  assert(ui.combo(combo)->open && ui.hitTest(25, 60) == placed.value);
+  assert(ui.hitTest(25, 60) != behind.value);
+  ui.buildRenderCommands();
+  int popupOptions = 0;
+  for (const auto &command : ui.commands())
+    if (command.type == CommandType::DrawText &&
+        command.text.starts_with("Choice ") && command.rect.y >= 54)
+      ++popupOptions;
+  assert(popupOptions == 5);
+  for (const auto &event : ui.drainEvents())
+    assert(event.type != UIEventType::ValueChanged);
+
+  SDL_Event motion{};
+  motion.type = SDL_EVENT_MOUSE_MOTION;
+  motion.motion.x = 25;
+  motion.motion.y = 60;
+  assert(ui.processEvent(motion));
+  SDL_Event wheel{};
+  wheel.type = SDL_EVENT_MOUSE_WHEEL;
+  wheel.wheel.y = -1;
+  assert(ui.processEvent(wheel));
+  assert(ui.combo(combo)->firstVisible == 1);
+  click(25, 54 + 4 * 24 + 12);
+  assert(!ui.combo(combo)->open && ui.combo(combo)->selected == 5);
+  bool changed = false;
+  for (const auto &event : ui.drainEvents())
+    changed |= event.type == UIEventType::ValueChanged && event.actionId == 77;
+  assert(changed);
+
+  click(25, 40);
+  assert(ui.combo(combo)->open && ui.combo(combo)->firstVisible == 2);
+  SDL_Event key{};
+  key.type = SDL_EVENT_KEY_DOWN;
+  key.key.key = SDLK_ESCAPE;
+  assert(ui.processEvent(key));
+  assert(!ui.combo(combo)->open);
+
+  auto shortCombo = ui.createCombo({"A", "B", "C", "D"}, 78, 2);
+  auto shortPlaced =
+      ui.addCombo(root, shortCombo, Layer::Inner, {200, 30, 120, 24});
+  assert(shortPlaced && ui.combo(shortCombo)->visibleLines == 2);
+  click(205, 40);
+  assert(ui.combo(shortCombo)->open);
+  assert(ui.hitTest(205, 54 + 2 * 24 + 1) != shortPlaced.value);
+  key.key.key = SDLK_DOWN;
+  assert(ui.processEvent(key));
+  assert(ui.combo(shortCombo)->highlighted == 1);
+  key.key.key = SDLK_RETURN;
+  assert(ui.processEvent(key));
+  assert(ui.combo(shortCombo)->selected == 1 && !ui.combo(shortCombo)->open);
+  click(205, 40);
+  assert(ui.setVisible(shortPlaced.value, false));
+  assert(!ui.combo(shortCombo)->open);
+
+  auto edgeCombo = ui.createCombo({"One", "Two", "Three"}, 79);
+  auto edgePlaced =
+      ui.addCombo(root, edgeCombo, Layer::Inner, {200, 350, 120, 24});
+  assert(edgePlaced);
+  click(205, 360);
+  assert(ui.combo(edgeCombo)->open);
+  assert(ui.hitTest(205, 380) == edgePlaced.value);
+  ui.buildRenderCommands();
+  int visibleEdgeOptions = 0;
+  for (const auto &command : ui.commands())
+    if (command.type == CommandType::DrawText && command.text == "One" &&
+        command.rect.y >= 374)
+      ++visibleEdgeOptions;
+  assert(visibleEdgeOptions == 1);
+  motion.motion.x = 205;
+  motion.motion.y = 380;
+  assert(ui.processEvent(motion));
+  assert(ui.processEvent(wheel));
+  click(205, 380);
+  assert(ui.combo(edgeCombo)->selected == 1);
+}
 static void disabledButtonTests() {
   UIContext ui;
   auto root = ui.rootContainer(ui.createView("disabled"));
@@ -575,6 +677,7 @@ int main() {
   systemCursorIntegrationTest();
   dragTests();
   inputTests();
+  comboPopupTests();
   disabledButtonTests();
   imageElementTests();
   std::cout << "DuskUI core tests passed\n";

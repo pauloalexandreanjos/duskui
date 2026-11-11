@@ -144,7 +144,7 @@ struct App {
   }
   void setupNavigation() {
     auto root = ui.rootContainer(menu);
-    button(root, "Open Example Window", 11, 0, 0, 240, 52, Layer::Inner,
+    button(root, "Open Example Window", 11, 0, 0, 250, 52, Layer::Inner,
            Alignment::Center, Alignment::Center);
     button(root, "Gameplay", 10, 16, 16, 150, 44, Layer::Outer);
     auto gameplay = ui.rootContainer(game);
@@ -185,7 +185,10 @@ struct App {
     ui.addInput(win, ui.createInput("Type here"), Layer::Inner,
                 {20, 150, 290, 42});
     label(win, "Combo", 20, 211, 200);
-    ui.addCombo(win, ui.createCombo({"First", "Second", "Third"}, 17),
+    ui.addCombo(win,
+                ui.createCombo({"First", "Second", "Third", "Fourth", "Fifth",
+                                "Sixth", "Seventh"},
+                               17, 4),
                 Layer::Inner, {20, 243, 290, 42});
 
     label(win, "Image", 460, 18, 160);
@@ -242,7 +245,9 @@ struct App {
     label(root, "Input Demo - click the field and type", 80, 70, 700, 36);
     ui.addInput(root, ui.createInput("Type here"), Layer::Inner,
                 {80, 140, 380, 44});
-    auto combo = ui.createCombo({"First", "Second", "Third"}, 40);
+    auto combo = ui.createCombo({"First", "Second", "Third", "Fourth", "Fifth",
+                                 "Sixth", "Seventh"},
+                                40);
     ui.addCombo(root, combo, Layer::Inner, {80, 215, 210, 42});
     button(root, "Submit", 41, 80, 285, 130, 42, Layer::Inner);
   }
