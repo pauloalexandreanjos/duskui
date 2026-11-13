@@ -23,16 +23,59 @@ ui.prepareStaticText(renderer, duskWindow, fontId);
 
 // Inside an active DuskGPU Target pass:
 ui.setViewport(logicalWidth, logicalHeight);
-ui.update();
+ui.update(deltaSeconds);
 ui.buildRenderCommands();
 ui.submitRenderCommands(renderer, frame, target, renderer.textures());
 ```
 
-DuskGPU's `Renderer::drawRect`, `drawText`, `drawTexture`, and `drawTextGlyphs` submit the ordered commands. `Target::scissor` implements the clip stack. Call `TextManager::loadFont` and `createAtlas` before submitting text commands. Pass the loaded `FontId` and its DuskGPU `Window` to `prepareStaticText` before opening a render pass. The application owns DuskGPU, the SDL window, events, and rendering schedule; it must keep GPU resources alive while UI resources refer to their texture IDs.
+DuskGPU's `Renderer::drawRect`, `drawText`, `drawTexture`, `drawSprite`, and `drawTextGlyphs` submit the ordered commands. `Target::scissor` implements the clip stack. For manually built interfaces, call `TextManager::loadFont` and `createAtlas` before submitting text commands; `loadUIJson` performs those calls for JSON fonts. Pass the loaded `FontId` (or `document.defaultFont`) and its DuskGPU `Window` to `prepareStaticText` before opening a render pass. The application owns DuskGPU, the SDL window, events, and rendering schedule; it must keep GPU resources alive while UI resources refer to their texture or sprite IDs.
 
 Labels and button captions use text textures rasterized once by `TextManager::createText`. Combo choices are also rasterized once per choice, so changing the selection reuses an existing texture. Call `prepareStaticText` before each frame to prepare newly created text and refresh cached captions after style color changes. The older `prepareLabelTextures` name remains an alias. Inputs continue using the glyph atlas. A label changed with `setLabelText` switches to glyph rendering; any static text whose rasterization fails also falls back to glyphs. Disabled buttons draw their cached captions in grayscale. DuskGPU owns rasterized text textures until its text manager is destroyed. Text textures and glyphs stay at font pixel size when the logical viewport is scaled, while placement and clipping follow the viewport scale.
 
-Use `createResource(textureId, source)` to reference a GPU texture, then `createImage(resource)` and `addImage(parent, image, layer, placement)` to place it as a visual element. An image draws the texture within its placement and does not create a container, intercept pointer hits, or join keyboard focus. The resource can be shared by multiple images. Removing an image placement destroys the image component, while the resource remains available.
+Load a sprite definition with `renderer.sprites().load(name, jsonPath, renderer.textures())`, then finish the texture upload with `renderer.textures().execute()`. Create a UI resource with `ui.createSpriteResource(renderer.sprites().access(spriteId), "idle")`, where `"idle"` is a state name in the sprite definition. Pass that resource to `createImage(resource)` and `addImage(parent, image, layer, placement)`. Sprite resources use DuskGPU's `SpriteState` and `Renderer::drawSprite`; call `ui.update(deltaSeconds)` once per frame to advance animation. Images do not create containers, intercept pointer hits, or join keyboard focus. Sharing a resource between images also shares its playback position. Keep the sprite manager and textures alive while UI resources reference them.
+
+`createResource(textureId, source)` remains available for a plain texture or source rectangle. Both resource kinds work with textured and nine-slice styles. A sprite-backed nine-slice uses the current frame as its source rectangle; grayscale rendering uses that frame through DuskGPU's `drawBlackAndWhite`. Removing an image placement destroys the image component but leaves its resource available.
+
+## JSON UI definitions
+
+Include `<duskui/ui_json.hpp>` and call `loadUIJson(ui, path, options)` before the first frame. `JsonLoadOptions::renderer` is required when the file names sprites or fonts. Sprite definition paths resolve relative to the UI JSON file unless `spriteDirectory` is set; font paths always resolve relative to the UI JSON file. The loader calls DuskGPU's `SpriteManager::load` for each sprite and submits the texture upload. It also loads each named font and creates a glyph atlas for the font marked `generateGlyphs`. It returns a `JsonDocument` with maps of named views, elements, containers, controls, styles, fonts, and resources, plus `defaultFont` and `glyphFont` handles. If loading fails, `error` contains the file or field responsible; discard that UI context. The demo treats any such failure as an application startup failure.
+
+```json
+{
+  "fonts": {
+    "myfont22": {"path": "../../external/duskgpu/assets/AvQest.ttf", "fontsize": 22},
+    "myfont18": {"path": "../../external/duskgpu/assets/AvQest.ttf", "fontsize": 18, "generateGlyphs": true}
+  },
+  "defaultFont": "myfont22",
+  "sprites": {
+    "skin": {"definition": "window_skin.json", "animation": "idle"}
+  },
+  "styles": {
+    "window": {
+      "background": {
+        "type": "nine_slice", "sprite": "skin",
+        "slice": [16, 16, 16, 16], "dest": [24, 24, 24, 24]
+      }
+    },
+    "button": {"font": "myfont22", "normal": [0.2, 0.2, 0.3, 1], "hover": [0.3, 0.4, 0.5, 1]}
+  },
+  "initial_view": "menu",
+  "views": [{
+    "id": "menu", "name": "MainMenu", "children": [{
+      "id": "open", "type": "button", "text": "Open", "action": 11,
+      "style": "button", "layer": "inner",
+      "placement": {"x": 0, "y": 0, "width": 120, "height": 40,
+                    "align_x": "center", "align_y": "center"}
+    }]
+  }]
+}
+```
+
+Every child has a unique `id`, `type`, and `placement`. Types are `container`, `button`, `label`, `input`, `combo`, and `image`. The optional layer is `inner` by default or `outer`. Placement supports `visible` and `enabled` booleans and `start`, `center`, or `end` alignment on each axis. Containers own nested `children` and support `style`, `margins` (`top,bottom,left,right`), `scrollable`, `resizable`, `draggable`, `drag_region`, `size_limits`, and `hit_background`. Styles accept RGBA arrays for `normal`, `hover`, `pressed`, `focused`, `disabled`, and `text`; backgrounds support `solid`, `texture`, and `nine_slice`. A `label` may use a style's text color or its own `color`. An `image` names a sprite resource. A combo has `items` and optional `visible_lines` (default 5). Views, containers, buttons, combos, and inputs accept an unsigned `action` number. Click, value change, submit, focus, and close-request events carry the emitting component's action number. Inputs also accept `placeholder` and initial `text`.
+
+The `fonts` object maps names to a font file `path` and positive `fontsize`. Set `generateGlyphs: true` on the font used for inputs and text that changes at runtime. DuskGPU currently has one active glyph atlas, so only one font may set that flag. `defaultFont` chooses the fallback for static captions; when omitted, the loader chooses the first named font without `generateGlyphs`. A style's `font` applies to its text controls, and a button, label, combo, or input can override it with its own `font` name. Input fonts must refer to the glyph font. Static labels, button captions, and combo items are rasterized using their selected font; labels changed with `setLabelText` use the glyph atlas. Pass `document.defaultFont` to `prepareStaticText` after loading.
+
+An optional `scenarios` array on a child limits it to matching `JsonLoadOptions::scenario` values. The loader checks fields and references in skipped components as well. The demo uses this to keep its five examples in one [demo.json](../assets/ui/demo.json). Its windows are defined in JSON with `placement.visible: false`; action handlers show or hide them by named element ID.
 
 ## Geometry and ownership
 

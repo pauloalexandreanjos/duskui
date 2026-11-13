@@ -144,11 +144,12 @@ struct Element {
   Rect rect{}, clip{};
   bool attached = false;
 };
-constexpr size_t INNER_BUFFER_SIZE = 16, OUTER_BUFFER_SIZE = 16;
+constexpr size_t INNER_BUFFER_SIZE = 32, OUTER_BUFFER_SIZE = 32;
 struct Container {
   std::array<ElementId, INNER_BUFFER_SIZE> innerElements{};
   std::array<ElementId, OUTER_BUFFER_SIZE> outerElements{};
   uint16_t innerCount = 0, outerCount = 0;
+  uint32_t actionId = 0;
   Insets margins{};
   float width = 0, height = 0, minWidth = 0, minHeight = 0, maxWidth = 0,
         maxHeight = 0;
@@ -178,6 +179,7 @@ struct NineSlice {
 };
 struct Style {
   BackgroundType backgroundType = BackgroundType::None;
+  FontId font = INVALID_FONT;
   Color backgroundColor = Color(0, 0, 0, 0);
   ResourceId resource{};
   NineSlice nineSlice{};
@@ -190,6 +192,9 @@ struct Style {
 struct Resource {
   TextureId texture = INVALID_TEXTURE_ID;
   Rect source{};
+  SpriteId sprite = INVALID_SPRITE_ID;
+  SpriteState spriteState{};
+  double fractionalMilliseconds = 0;
 };
 struct Image {
   ResourceId resource{};
@@ -198,14 +203,17 @@ struct Image {
 struct Button {
   std::string text;
   uint32_t actionId = 0;
+  FontId font = INVALID_FONT;
   StyleId style{};
   ElementId placement{};
   TextId rasterizedText = INVALID_TEXT;
+  FontId rasterizedFont = INVALID_FONT;
   Color rasterizedColor = Color::white();
   bool hovered = false, pressed = false, enabled = true;
 };
 struct Label {
   std::string text;
+  FontId font = INVALID_FONT;
   Color color = Color::white();
   ElementId placement{};
   TextId rasterizedText = INVALID_TEXT;
@@ -213,6 +221,8 @@ struct Label {
 };
 struct Input {
   std::string text, composition, placeholder;
+  uint32_t actionId = 0;
+  FontId font = INVALID_FONT;
   size_t cursor = 0, anchor = 0, maxBytes = 1024;
   // Horizontal offset in target pixels, updated while rendering.
   float scrollX = 0;
@@ -223,6 +233,7 @@ struct Input {
 struct Combo {
   std::vector<std::string> items;
   std::vector<TextId> rasterizedItems;
+  FontId font = INVALID_FONT, rasterizedFont = INVALID_FONT;
   size_t selected = 0, highlighted = 0, firstVisible = 0, visibleLines = 5;
   uint32_t actionId = 0;
   StyleId style{};
@@ -282,12 +293,14 @@ public:
   ContainerId createContainer(float width = 0, float height = 0);
   ButtonId createButton(std::string text, uint32_t actionId = 0);
   LabelId createLabel(std::string text);
-  InputId createInput(std::string placeholder = {});
+  InputId createInput(std::string placeholder = {}, uint32_t actionId = 0);
   ComboId createCombo(std::vector<std::string> items, uint32_t actionId = 0,
                       size_t visibleLines = 5);
   ImageId createImage(ResourceId resource);
   StyleId createStyle(Style style = {});
   ResourceId createResource(TextureId texture, Rect source);
+  ResourceId createSpriteResource(const Sprite &sprite,
+                                  std::string_view animation);
   bool setStyle(StyleId, Style);
   Result<ElementId> add(ContainerId parent, ComponentRef child, Layer layer,
                         Placement placement);
@@ -332,16 +345,22 @@ public:
   bool setSizeLimits(ContainerId, float minWidth, float minHeight,
                      float maxWidth = 0, float maxHeight = 0);
   bool setHitBackground(ContainerId, bool);
+  bool setContainerAction(ContainerId, uint32_t actionId);
   bool setScroll(ContainerId, float x, float y);
   bool setPlacement(ElementId, Placement);
   bool setVisible(ElementId, bool);
   bool setEnabled(ElementId, bool);
   bool setButtonEnabled(ButtonId, bool);
   bool setButtonStyle(ButtonId, StyleId);
+  bool setButtonFont(ButtonId, FontId);
   bool setContainerStyle(ContainerId, StyleId);
   bool setInputStyle(InputId, StyleId);
+  bool setInputFont(InputId, FontId);
   bool setComboStyle(ComboId, StyleId);
+  bool setComboFont(ComboId, FontId);
   bool setLabelText(LabelId, std::string);
+  bool setLabelColor(LabelId, Color);
+  bool setLabelFont(LabelId, FontId);
   bool setInputText(InputId, std::string);
   void setViewport(float width, float height);
   void update(float deltaSeconds = 0);
@@ -359,6 +378,8 @@ public:
     return containers_.tryGet(id);
   }
   const Button *button(ButtonId id) const { return buttons_.tryGet(id); }
+  const Label *label(LabelId id) const { return labels_.tryGet(id); }
+  const Style *style(StyleId id) const { return styles_.tryGet(id); }
   const Image *image(ImageId id) const { return images_.tryGet(id); }
   const Input *input(InputId id) const { return inputs_.tryGet(id); }
   const Combo *combo(ComboId id) const { return combos_.tryGet(id); }
@@ -376,6 +397,7 @@ private:
   ResizeGrip resizeGripAt(float x, float y);
   void setResizeCursor(std::optional<SDL_SystemCursor> cursor);
   bool valid(ComponentRef) const;
+  uint32_t actionFor(ComponentRef) const;
   ElementId attached(ComponentRef) const;
   void setAttached(ComponentRef, ElementId);
   void destroyComponent(ComponentRef);

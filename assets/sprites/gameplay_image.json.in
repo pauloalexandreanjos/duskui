@@ -1,0 +1,16 @@
+{
+  "texture": {
+    "name": "duskui-gameplay-image",
+    "file": "@CMAKE_CURRENT_SOURCE_DIR@/assets/image.png"
+  },
+  "frames": {
+    "full": { "x": 0, "y": 0, "width": 107, "height": 204 }
+  },
+  "states": {
+    "idle": {
+      "frames": ["full"],
+      "frame_duration_ms": 1000,
+      "loop": true
+    }
+  }
+}

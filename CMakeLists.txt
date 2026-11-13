@@ -5,15 +5,21 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_subdirectory(external/duskgpu)
-add_library(duskui_ui STATIC src/ui.cpp)
+add_library(duskui_ui STATIC src/ui.cpp src/ui_json.cpp)
 add_library(DuskUI::UI ALIAS duskui_ui)
 target_include_directories(duskui_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(duskui_ui PUBLIC DuskGPU::DuskGPU)
 target_compile_definitions(duskui_ui PRIVATE $<$<CONFIG:Debug>:SHOW_DEBUG_OUTLINES>)
 
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sprites")
+configure_file(assets/sprites/window_skin.json.in
+               "${CMAKE_CURRENT_BINARY_DIR}/sprites/window_skin.json" @ONLY)
+configure_file(assets/sprites/gameplay_image.json.in
+               "${CMAKE_CURRENT_BINARY_DIR}/sprites/gameplay_image.json" @ONLY)
+
 function(duskui_demo name scenario)
   add_executable(${name} src/demo/sdl_main.cpp)
-  target_compile_definitions(${name} PRIVATE DUSKUI_SCENARIO=${scenario} DUSKUI_ASSET_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
+  target_compile_definitions(${name} PRIVATE DUSKUI_SCENARIO=${scenario} DUSKUI_ASSET_ROOT="${CMAKE_CURRENT_SOURCE_DIR}" DUSKUI_SPRITE_ROOT="${CMAKE_CURRENT_BINARY_DIR}/sprites")
   target_link_libraries(${name} PRIVATE duskui_ui)
 endfunction()
 duskui_demo(duskui_demo 0)
@@ -25,5 +31,8 @@ duskui_demo(duskui_input_demo 4)
 
 enable_testing()
 add_executable(duskui_tests tests/ui_tests.cpp)
+target_compile_definitions(duskui_tests PRIVATE
+  DUSKUI_TEST_ASSET_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
+  DUSKUI_TEST_SPRITE_ROOT="${CMAKE_CURRENT_BINARY_DIR}/sprites")
 target_link_libraries(duskui_tests PRIVATE duskui_ui)
 add_test(NAME duskui_core COMMAND duskui_tests)

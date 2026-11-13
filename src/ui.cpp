@@ -195,9 +195,10 @@ LabelId UIContext::createLabel(std::string s) {
   staticTextPending_ = true;
   return id;
 }
-InputId UIContext::createInput(std::string s) {
+InputId UIContext::createInput(std::string s, uint32_t actionId) {
   Input i;
   i.placeholder = std::move(s);
+  i.actionId = actionId;
   return inputs_.create(std::move(i));
 }
 ComboId UIContext::createCombo(std::vector<std::string> s, uint32_t a,
@@ -218,6 +219,14 @@ ImageId UIContext::createImage(ResourceId resource) {
 StyleId UIContext::createStyle(Style s) { return styles_.create(std::move(s)); }
 ResourceId UIContext::createResource(TextureId id, Rect source) {
   return resources_.create(Resource{id, source});
+}
+ResourceId UIContext::createSpriteResource(const Sprite &sprite,
+                                           std::string_view animation) {
+  Resource resource;
+  if (!resource.spriteState.play(sprite, animation))
+    return {};
+  resource.sprite = sprite.id();
+  return resources_.create(std::move(resource));
 }
 bool UIContext::setStyle(StyleId id, Style s) {
   auto *p = styles_.tryGet(id);
@@ -244,6 +253,30 @@ bool UIContext::valid(ComponentRef r) const {
     return images_.contains({r.index, r.generation});
   }
   return false;
+}
+uint32_t UIContext::actionFor(ComponentRef r) const {
+  switch (r.type) {
+  case ComponentType::Container: {
+    auto *value = containers_.tryGet({r.index, r.generation});
+    return value ? value->actionId : 0;
+  }
+  case ComponentType::Button: {
+    auto *value = buttons_.tryGet({r.index, r.generation});
+    return value ? value->actionId : 0;
+  }
+  case ComponentType::Input: {
+    auto *value = inputs_.tryGet({r.index, r.generation});
+    return value ? value->actionId : 0;
+  }
+  case ComponentType::Combo: {
+    auto *value = combos_.tryGet({r.index, r.generation});
+    return value ? value->actionId : 0;
+  }
+  case ComponentType::Label:
+  case ComponentType::Image:
+    return 0;
+  }
+  return 0;
 }
 ElementId UIContext::attached(ComponentRef r) const {
   switch (r.type) {
@@ -541,6 +574,13 @@ bool UIContext::setHitBackground(ContainerId id, bool b) {
   dirty_ |= InputDirty;
   return true;
 }
+bool UIContext::setContainerAction(ContainerId id, uint32_t actionId) {
+  auto *container = containers_.tryGet(id);
+  if (!container)
+    return false;
+  container->actionId = actionId;
+  return true;
+}
 bool UIContext::setScroll(ContainerId id, float x, float y) {
   auto *c = containers_.tryGet(id);
   if (!c || !c->scrollable)
@@ -611,6 +651,15 @@ bool UIContext::setButtonStyle(ButtonId id, StyleId s) {
   dirty_ |= Visual;
   return true;
 }
+bool UIContext::setButtonFont(ButtonId id, FontId font) {
+  auto *button = buttons_.tryGet(id);
+  if (!button)
+    return false;
+  button->font = font;
+  staticTextPending_ = true;
+  dirty_ |= Visual;
+  return true;
+}
 bool UIContext::setContainerStyle(ContainerId id, StyleId s) {
   auto *p = containers_.tryGet(id);
   if (!p || !styles_.contains(s))
@@ -627,11 +676,27 @@ bool UIContext::setInputStyle(InputId id, StyleId s) {
   dirty_ |= Visual;
   return true;
 }
+bool UIContext::setInputFont(InputId id, FontId font) {
+  auto *input = inputs_.tryGet(id);
+  if (!input)
+    return false;
+  input->font = font;
+  return true;
+}
 bool UIContext::setComboStyle(ComboId id, StyleId s) {
   auto *p = combos_.tryGet(id);
   if (!p || !styles_.contains(s))
     return false;
   p->style = s;
+  staticTextPending_ = true;
+  dirty_ |= Visual;
+  return true;
+}
+bool UIContext::setComboFont(ComboId id, FontId font) {
+  auto *combo = combos_.tryGet(id);
+  if (!combo)
+    return false;
+  combo->font = font;
   staticTextPending_ = true;
   dirty_ |= Visual;
   return true;
@@ -645,6 +710,26 @@ bool UIContext::setLabelText(LabelId id, std::string s) {
   p->text = std::move(s);
   p->dynamic = true;
   p->rasterizedText = INVALID_TEXT;
+  dirty_ |= Visual;
+  return true;
+}
+bool UIContext::setLabelColor(LabelId id, Color color) {
+  auto *label = labels_.tryGet(id);
+  if (!label)
+    return false;
+  label->color = color;
+  label->rasterizedText = INVALID_TEXT;
+  staticTextPending_ = true;
+  dirty_ |= Visual;
+  return true;
+}
+bool UIContext::setLabelFont(LabelId id, FontId font) {
+  auto *label = labels_.tryGet(id);
+  if (!label)
+    return false;
+  label->font = font;
+  label->rasterizedText = INVALID_TEXT;
+  staticTextPending_ = true;
   dirty_ |= Visual;
   return true;
 }
@@ -745,7 +830,20 @@ void UIContext::layoutContainer(ContainerId id, Rect outer, Rect inherited,
   layoutChildren(Layer::Inner);
   layoutChildren(Layer::Outer);
 }
-void UIContext::update(float) {
+void UIContext::update(float deltaSeconds) {
+  if (std::isfinite(deltaSeconds) && deltaSeconds > 0) {
+    for (size_t i = 0; i < resources_.slots(); ++i) {
+      auto *resource = resources_.tryGet(resources_.handleAt(i));
+      if (!resource || resource->sprite == INVALID_SPRITE_ID)
+        continue;
+      const double milliseconds = std::min(
+          resource->fractionalMilliseconds + double(deltaSeconds) * 1000.0,
+          double(std::numeric_limits<Uint64>::max() / 2));
+      const auto wholeMilliseconds = static_cast<Uint64>(milliseconds);
+      resource->fractionalMilliseconds = milliseconds - wholeMilliseconds;
+      resource->spriteState.update(wholeMilliseconds);
+    }
+  }
   if (!(dirty_ & Layout))
     return;
   auto *v = views_.tryGet(active_);
@@ -766,8 +864,11 @@ void UIContext::prepareStaticText(Renderer &renderer, Window &window,
     if (!label || label->dynamic || label->text.empty() ||
         label->rasterizedText != INVALID_TEXT)
       continue;
-    label->rasterizedText =
-        renderer.texts().createText(window, label->text, label->color, font);
+    const FontId selected = label->font != INVALID_FONT ? label->font : font;
+    if (selected == INVALID_FONT)
+      continue;
+    label->rasterizedText = renderer.texts().createText(
+        window, label->text, label->color, selected);
     if (label->rasterizedText != INVALID_TEXT)
       dirty_ |= Visual;
   }
@@ -777,12 +878,20 @@ void UIContext::prepareStaticText(Renderer &renderer, Window &window,
       continue;
     auto *style = styles_.tryGet(button->style);
     Color color = style ? style->text : Color::white();
+    const FontId selected = button->font != INVALID_FONT
+                                ? button->font
+                                : style && style->font != INVALID_FONT
+                                      ? style->font : font;
+    if (selected == INVALID_FONT)
+      continue;
     if (button->rasterizedText != INVALID_TEXT &&
-        sameColor(button->rasterizedColor, color))
+        sameColor(button->rasterizedColor, color) &&
+        button->rasterizedFont == selected)
       continue;
     button->rasterizedText =
-        renderer.texts().createText(window, button->text, color, font);
+        renderer.texts().createText(window, button->text, color, selected);
     button->rasterizedColor = color;
+    button->rasterizedFont = selected;
     if (button->rasterizedText != INVALID_TEXT)
       dirty_ |= Visual;
   }
@@ -792,15 +901,24 @@ void UIContext::prepareStaticText(Renderer &renderer, Window &window,
       continue;
     auto *style = styles_.tryGet(combo->style);
     Color color = style ? style->text : Color::white();
+    const FontId selected = combo->font != INVALID_FONT
+                                ? combo->font
+                                : style && style->font != INVALID_FONT
+                                      ? style->font : font;
+    if (selected == INVALID_FONT)
+      continue;
     if (combo->rasterizedItems.size() == combo->items.size() &&
-        sameColor(combo->rasterizedColor, color))
+        sameColor(combo->rasterizedColor, color) &&
+        combo->rasterizedFont == selected)
       continue;
     combo->rasterizedItems.assign(combo->items.size(), INVALID_TEXT);
     combo->rasterizedColor = color;
+    combo->rasterizedFont = selected;
     for (size_t j = 0; j < combo->items.size(); ++j) {
       if (!combo->items[j].empty())
         combo->rasterizedItems[j] =
-            renderer.texts().createText(window, combo->items[j], color, font);
+            renderer.texts().createText(window, combo->items[j], color,
+                                        selected);
     }
     dirty_ |= Visual;
   }
@@ -1146,17 +1264,38 @@ void UIContext::buildRenderCommands() {
   commandsBuilt_ = true;
 }
 namespace {
+struct ResourceFrame {
+  TextureId texture;
+  Rect source;
+};
+std::optional<ResourceFrame> resourceFrame(Renderer &renderer,
+                                            const Resource &resource) {
+  if (resource.sprite != INVALID_SPRITE_ID) {
+    try {
+      const Sprite &sprite = renderer.sprites().access(resource.sprite);
+      const SpriteFrame *frame = resource.spriteState.currentFrame();
+      if (resource.spriteState.spriteId() == sprite.id() && frame)
+        return ResourceFrame{sprite.textureId(), frame->source};
+    } catch (...) {
+    }
+    return std::nullopt;
+  }
+  if (resource.texture == INVALID_TEXTURE_ID)
+    return std::nullopt;
+  return ResourceFrame{resource.texture, resource.source};
+}
 void drawNine(Renderer &renderer, Target &target, TextureManager &textures,
               const Resource &resource, Rect dst, NineSlice n, bool grayscale) {
-  if (resource.texture == INVALID_TEXTURE_ID)
+  auto frame = resourceFrame(renderer, resource);
+  if (!frame)
     return;
   Texture *tex = nullptr;
   try {
-    tex = &textures.access(resource.texture);
+    tex = &textures.access(frame->texture);
   } catch (...) {
     return;
   }
-  Rect src = resource.source;
+  Rect src = frame->source;
   if (src.w <= 0 || src.h <= 0)
     src = {0, 0, float(tex->getWidth()), float(tex->getHeight())};
   float sl = std::clamp(n.left, 0.f, src.w),
@@ -1319,7 +1458,7 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
     ResourceId rid = c.type == CommandType::DrawNineSlice ? c.nineSlice.resource
                                                           : c.resource;
     auto *res = resources_.tryGet(rid);
-    if (!res || res->texture == INVALID_TEXTURE_ID)
+    if (!res)
       continue;
     if (c.type == CommandType::DrawNineSlice) {
       NineSlice n = c.nineSlice;
@@ -1330,9 +1469,20 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
       drawNine(renderer, target, textures, *res, scale(c.rect), n, c.grayscale);
       continue;
     }
+    if (res->sprite != INVALID_SPRITE_ID && !c.grayscale) {
+      try {
+        const Sprite &sprite = renderer.sprites().access(res->sprite);
+        renderer.drawSprite(target, sprite, res->spriteState, scale(c.rect));
+      } catch (...) {
+      }
+      continue;
+    }
+    auto frame = resourceFrame(renderer, *res);
+    if (!frame)
+      continue;
     try {
-      auto &tex = textures.access(res->texture);
-      Rect src = res->source;
+      auto &tex = textures.access(frame->texture);
+      Rect src = frame->source;
       if (src.w <= 0 || src.h <= 0)
         src = {0, 0, float(tex.getWidth()), float(tex.getHeight())};
       if (c.grayscale)
@@ -1497,11 +1647,13 @@ void UIContext::setFocus(ElementId id, SDL_Window *window) {
       combo && combo->placement != id)
     closeCombo();
   if (auto *old = elements_.tryGet(focused_)) {
-    events_.push_back({UIEventType::FocusLost, old->component, 0});
+    events_.push_back({UIEventType::FocusLost, old->component,
+                       actionFor(old->component)});
   }
   focused_ = id;
   if (auto *now = elements_.tryGet(id))
-    events_.push_back({UIEventType::FocusGained, now->component, 0});
+    events_.push_back({UIEventType::FocusGained, now->component,
+                       actionFor(now->component)});
   if (window) {
     auto *e = elements_.tryGet(id);
     if (e && e->component.type == ComponentType::Input)
@@ -1916,7 +2068,7 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
     in->cursor += text.size();
     in->anchor = in->cursor;
     in->composition.clear();
-    events_.push_back({UIEventType::ValueChanged, e->component, 0});
+    events_.push_back({UIEventType::ValueChanged, e->component, in->actionId});
     dirty_ |= Visual;
     return true;
   }
@@ -1977,7 +2129,8 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
         if (v)
           events_.push_back(
               {UIEventType::CloseRequested,
-               componentRef(ComponentType::Container, v->rootContainer), 0});
+               componentRef(ComponentType::Container, v->rootContainer),
+               containers_.tryGet(v->rootContainer)->actionId});
         return v != nullptr;
       }
       return false;
@@ -2078,7 +2231,7 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
           changed = true;
         }
       } else if (ev.key.key == SDLK_RETURN) {
-        events_.push_back({UIEventType::Submit, e->component, 0});
+        events_.push_back({UIEventType::Submit, e->component, in->actionId});
         return true;
       } else if (ev.key.key == SDLK_ESCAPE) {
         setFocus({}, window);
@@ -2086,12 +2239,14 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
       } else
         return false;
       if (changed)
-        events_.push_back({UIEventType::ValueChanged, e->component, 0});
+        events_.push_back({UIEventType::ValueChanged, e->component,
+                           in->actionId});
       dirty_ |= Visual;
       return true;
     }
     if (ev.key.key == SDLK_ESCAPE) {
-      events_.push_back({UIEventType::CloseRequested, e->component, 0});
+      events_.push_back({UIEventType::CloseRequested, e->component,
+                         actionFor(e->component)});
       return true;
     }
   }

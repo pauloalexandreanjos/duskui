@@ -1,0 +1,2920 @@
+{
+  "fonts": {
+    "myfont22": {
+      "path": "../../external/duskgpu/assets/AvQest.ttf",
+      "fontsize": 22
+    },
+    "myfont18": {
+      "path": "../../external/duskgpu/assets/AvQest.ttf",
+      "fontsize": 18,
+      "generateGlyphs": true
+    }
+  },
+  "defaultFont": "myfont22",
+  "sprites": {
+    "skin": {
+      "definition": "window_skin.json",
+      "animation": "idle"
+    },
+    "gameplay": {
+      "definition": "gameplay_image.json",
+      "animation": "idle"
+    }
+  },
+  "styles": {
+    "button": {
+      "normal": [
+        0.18,
+        0.23,
+        0.32,
+        1
+      ],
+      "hover": [
+        0.34,
+        0.5,
+        0.72,
+        1
+      ],
+      "pressed": [
+        0.12,
+        0.3,
+        0.48,
+        1
+      ],
+      "focused": [
+        0.25,
+        0.38,
+        0.55,
+        1
+      ],
+      "font": "myfont22"
+    },
+    "disabled_button": {
+      "normal": [
+        0.75,
+        0.22,
+        0.15,
+        1
+      ],
+      "text": [
+        0.9,
+        0.75,
+        0.2,
+        1
+      ],
+      "font": "myfont22"
+    },
+    "window": {
+      "background": {
+        "type": "nine_slice",
+        "sprite": "skin",
+        "slice": [
+          16,
+          16,
+          16,
+          16
+        ],
+        "dest": [
+          24,
+          24,
+          24,
+          24
+        ]
+      }
+    },
+    "nested_panel": {
+      "background": {
+        "type": "solid",
+        "color": [
+          0.12,
+          0.18,
+          0.24,
+          1
+        ]
+      }
+    },
+    "gallery_panel": {
+      "background": {
+        "type": "solid",
+        "color": [
+          0.12,
+          0.15,
+          0.2,
+          1
+        ]
+      }
+    },
+    "inventory_item_0": {
+      "background": {
+        "type": "solid",
+        "color": [
+          0.12,
+          0.18,
+          0.22,
+          1
+        ]
+      }
+    },
+    "scroll_row_0": {
+      "background": {
+        "type": "solid",
+        "color": [
+          0.11,
+          0.15,
+          0.21,
+          1
+        ]
+      }
+    },
+    "hud_panel_0": {
+      "background": {
+        "type": "solid",
+        "color": [
+          0.12,
+          0.16,
+          0.22,
+          1
+        ]
+      }
+    },
+    "inventory_item_1": {
+      "background": {
+        "type": "solid",
+        "color": [
+          0.16,
+          0.18,
+          0.22,
+          1
+        ]
+      }
+    },
+    "scroll_row_1": {
+      "background": {
+        "type": "solid",
+        "color": [
+          0.11,
+          0.16499999999999998,
+          0.21,
+          1
+        ]
+      }
+    },
+    "hud_panel_1": {
+      "background": {
+        "type": "solid",
+        "color": [
+          0.12,
+          0.2,
+          0.22,
+          1
+        ]
+      }
+    },
+    "inventory_item_2": {
+      "background": {
+        "type": "solid",
+        "color": [
+          0.2,
+          0.18,
+          0.22,
+          1
+        ]
+      }
+    },
+    "scroll_row_2": {
+      "background": {
+        "type": "solid",
+        "color": [
+          0.11,
+          0.18,
+          0.21,
+          1
+        ]
+      }
+    },
+    "hud_panel_2": {
+      "background": {
+        "type": "solid",
+        "color": [
+          0.12,
+          0.24,
+          0.22,
+          1
+        ]
+      }
+    },
+    "label": {
+      "text": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "font": "myfont22"
+    },
+    "control": {
+      "normal": [
+        0.2,
+        0.2,
+        0.25,
+        1
+      ],
+      "hover": [
+        0.29,
+        0.29,
+        0.35,
+        1
+      ],
+      "pressed": [
+        0.12,
+        0.12,
+        0.16,
+        1
+      ],
+      "focused": [
+        0.25,
+        0.3,
+        0.4,
+        1
+      ],
+      "disabled": [
+        0.12,
+        0.12,
+        0.12,
+        1
+      ],
+      "text": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "font": "myfont18"
+    }
+  },
+  "initial_view": "menu",
+  "views": [
+    {
+      "id": "menu",
+      "name": "MainMenu",
+      "children": [
+        {
+          "type": "button",
+          "id": "open_example",
+          "text": "Open Example Window",
+          "action": 11,
+          "placement": {
+            "x": 0,
+            "y": 0,
+            "width": 250,
+            "height": 52,
+            "align_x": "center",
+            "align_y": "center"
+          },
+          "layer": "inner",
+          "style": "button",
+          "scenarios": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "type": "button",
+          "id": "go_game",
+          "text": "Gameplay",
+          "action": 10,
+          "placement": {
+            "x": 16,
+            "y": 16,
+            "width": 150,
+            "height": 44
+          },
+          "layer": "outer",
+          "style": "button",
+          "scenarios": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "type": "container",
+          "id": "basic_window",
+          "placement": {
+            "x": 90,
+            "y": 65,
+            "width": 650,
+            "height": 470,
+            "visible": false
+          },
+          "children": [
+            {
+              "type": "label",
+              "id": "basic_window_title",
+              "text": "Basic Window",
+              "placement": {
+                "x": 26,
+                "y": 18,
+                "width": 350,
+                "height": 30
+              },
+              "layer": "outer",
+              "style": "label"
+            },
+            {
+              "type": "button",
+              "id": "basic_window_close",
+              "text": "X",
+              "action": 1,
+              "placement": {
+                "x": 18,
+                "y": 14,
+                "width": 42,
+                "height": 36,
+                "align_x": "end"
+              },
+              "layer": "outer",
+              "style": "button"
+            },
+            {
+              "type": "label",
+              "id": "basic_hint_1",
+              "text": "Drag the top bar to move; drag an edge to resize.",
+              "placement": {
+                "x": 20,
+                "y": 24,
+                "width": 470,
+                "height": 28
+              },
+              "layer": "inner",
+              "style": "label"
+            },
+            {
+              "type": "label",
+              "id": "basic_hint_2",
+              "text": "Outer controls stay anchored to the border.",
+              "placement": {
+                "x": 20,
+                "y": 62,
+                "width": 460,
+                "height": 28
+              },
+              "layer": "inner",
+              "style": "label"
+            },
+            {
+              "type": "button",
+              "id": "basic_disabled",
+              "text": "Disabled",
+              "action": 4,
+              "placement": {
+                "x": 20,
+                "y": 110,
+                "width": 140,
+                "height": 36
+              },
+              "layer": "inner",
+              "style": "disabled_button",
+              "enabled": false
+            },
+            {
+              "type": "button",
+              "id": "basic_window_confirm",
+              "text": "Confirm",
+              "action": 2,
+              "placement": {
+                "x": 142,
+                "y": 14,
+                "width": 120,
+                "height": 36,
+                "align_x": "end",
+                "align_y": "end"
+              },
+              "layer": "outer",
+              "style": "button"
+            },
+            {
+              "type": "button",
+              "id": "basic_window_cancel",
+              "text": "Cancel",
+              "action": 3,
+              "placement": {
+                "x": 16,
+                "y": 14,
+                "width": 110,
+                "height": 36,
+                "align_x": "end",
+                "align_y": "end"
+              },
+              "layer": "outer",
+              "style": "button"
+            }
+          ],
+          "margins": [
+            58,
+            60,
+            26,
+            26
+          ],
+          "scrollable": false,
+          "resizable": true,
+          "draggable": true,
+          "drag_region": [
+            0,
+            0,
+            0,
+            58
+          ],
+          "scenarios": [
+            0,
+            2
+          ],
+          "style": "window"
+        },
+        {
+          "type": "container",
+          "id": "inventory_window",
+          "placement": {
+            "x": 90,
+            "y": 65,
+            "width": 650,
+            "height": 470,
+            "visible": false
+          },
+          "children": [
+            {
+              "type": "label",
+              "id": "inventory_window_title",
+              "text": "Scrollable Inventory",
+              "placement": {
+                "x": 26,
+                "y": 18,
+                "width": 350,
+                "height": 30
+              },
+              "layer": "outer",
+              "style": "label"
+            },
+            {
+              "type": "button",
+              "id": "inventory_window_close",
+              "text": "X",
+              "action": 1,
+              "placement": {
+                "x": 18,
+                "y": 14,
+                "width": 42,
+                "height": 36,
+                "align_x": "end"
+              },
+              "layer": "outer",
+              "style": "button"
+            },
+            {
+              "type": "container",
+              "id": "inventory_row_0",
+              "placement": {
+                "x": 0,
+                "y": 0,
+                "width": 570,
+                "height": 48
+              },
+              "children": [
+                {
+                  "type": "container",
+                  "id": "inventory_item_0",
+                  "placement": {
+                    "x": 0,
+                    "y": 0,
+                    "width": 170,
+                    "height": 48
+                  },
+                  "children": [
+                    {
+                      "type": "label",
+                      "id": "inventory_label_0",
+                      "text": "Item 1",
+                      "placement": {
+                        "x": 12,
+                        "y": 10,
+                        "width": 140,
+                        "height": 24
+                      },
+                      "layer": "inner",
+                      "style": "label"
+                    }
+                  ],
+                  "style": "inventory_item_0"
+                },
+                {
+                  "type": "container",
+                  "id": "inventory_item_1",
+                  "placement": {
+                    "x": 190,
+                    "y": 0,
+                    "width": 170,
+                    "height": 48
+                  },
+                  "children": [
+                    {
+                      "type": "label",
+                      "id": "inventory_label_1",
+                      "text": "Item 2",
+                      "placement": {
+                        "x": 12,
+                        "y": 10,
+                        "width": 140,
+                        "height": 24
+                      },
+                      "layer": "inner",
+                      "style": "label"
+                    }
+                  ],
+                  "style": "inventory_item_1"
+                },
+                {
+                  "type": "container",
+                  "id": "inventory_item_2",
+                  "placement": {
+                    "x": 380,
+                    "y": 0,
+                    "width": 170,
+                    "height": 48
+                  },
+                  "children": [
+                    {
+                      "type": "label",
+                      "id": "inventory_label_2",
+                      "text": "Item 3",
+                      "placement": {
+                        "x": 12,
+                        "y": 10,
+                        "width": 140,
+                        "height": 24
+                      },
+                      "layer": "inner",
+                      "style": "label"
+                    }
+                  ],
+                  "style": "inventory_item_2"
+                }
+              ]
+            },
+            {
+              "type": "container",
+              "id": "inventory_row_1",
+              "placement": {
+                "x": 0,
+                "y": 62,
+                "width": 570,
+                "height": 48
+              },
+              "children": [
+                {
+                  "type": "container",
+                  "id": "inventory_item_3",
+                  "placement": {
+                    "x": 0,
+                    "y": 0,
+                    "width": 170,
+                    "height": 48
+                  },
+                  "children": [
+                    {
+                      "type": "label",
+                      "id": "inventory_label_3",
+                      "text": "Item 4",
+                      "placement": {
+                        "x": 12,
+                        "y": 10,
+                        "width": 140,
+                        "height": 24
+                      },
+                      "layer": "inner",
+                      "style": "label"
+                    }
+                  ],
+                  "style": "inventory_item_0"
+                },
+                {
+                  "type": "container",
+                  "id": "inventory_item_4",
+                  "placement": {
+                    "x": 190,
+                    "y": 0,
+                    "width": 170,
+                    "height": 48
+                  },
+                  "children": [
+                    {
+                      "type": "label",
+                      "id": "inventory_label_4",
+                      "text": "Item 5",
+                      "placement": {
+                        "x": 12,
+                        "y": 10,
+                        "width": 140,
+                        "height": 24
+                      },
+                      "layer": "inner",
+                      "style": "label"
+                    }
+                  ],
+                  "style": "inventory_item_1"
+                },
+                {
+                  "type": "container",
+                  "id": "inventory_item_5",
+                  "placement": {
+                    "x": 380,
+                    "y": 0,
+                    "width": 170,
+                    "height": 48
+                  },
+                  "children": [
+                    {
+                      "type": "label",
+                      "id": "inventory_label_5",
+                      "text": "Item 6",
+                      "placement": {
+                        "x": 12,
+                        "y": 10,
+                        "width": 140,
+                        "height": 24
+                      },
+                      "layer": "inner",
+                      "style": "label"
+                    }
+                  ],
+                  "style": "inventory_item_2"
+                }
+              ]
+            },
+            {
+              "type": "container",
+              "id": "inventory_row_2",
+              "placement": {
+                "x": 0,
+                "y": 124,
+                "width": 570,
+                "height": 48
+              },
+              "children": [
+                {
+                  "type": "container",
+                  "id": "inventory_item_6",
+                  "placement": {
+                    "x": 0,
+                    "y": 0,
+                    "width": 170,
+                    "height": 48
+                  },
+                  "children": [
+                    {
+                      "type": "label",
+                      "id": "inventory_label_6",
+                      "text": "Item 7",
+                      "placement": {
+                        "x": 12,
+                        "y": 10,
+                        "width": 140,
+                        "height": 24
+                      },
+                      "layer": "inner",
+                      "style": "label"
+                    }
+                  ],
+                  "style": "inventory_item_0"
+                },
+                {
+                  "type": "container",
+                  "id": "inventory_item_7",
+                  "placement": {
+                    "x": 190,
+                    "y": 0,
+                    "width": 170,
+                    "height": 48
+                  },
+                  "children": [
+                    {
+                      "type": "label",
+                      "id": "inventory_label_7",
+                      "text": "Item 8",
+                      "placement": {
+                        "x": 12,
+                        "y": 10,
+                        "width": 140,
+                        "height": 24
+                      },
+                      "layer": "inner",
+                      "style": "label"
+                    }
+                  ],
+                  "style": "inventory_item_1"
+                },
+                {
+                  "type": "container",
+                  "id": "inventory_item_8",
+                  "placement": {
+                    "x": 380,
+                    "y": 0,
+                    "width": 170,
+                    "height": 48
+                  },
+                  "children": [
+                    {
+                      "type": "label",
+                      "id": "inventory_label_8",
+                      "text": "Item 9",
+                      "placement": {
+                        "x": 12,
+                        "y": 10,
+                        "width": 140,
+                        "height": 24
+                      },
+                      "layer": "inner",
+                      "style": "label"
+                    }
+                  ],
+                  "style": "inventory_item_2"
+                }
+              ]
+            },
+            {
+              "type": "container",
+              "id": "inventory_row_3",
+              "placement": {
+                "x": 0,
+                "y": 186,
+                "width": 570,
+                "height": 48
+              },
+              "children": [
+                {
+                  "type": "container",
+                  "id": "inventory_item_9",
+                  "placement": {
+                    "x": 0,
+                    "y": 0,
+                    "width": 170,
+                    "height": 48
+                  },
+                  "children": [
+                    {
+                      "type": "label",
+                      "id": "inventory_label_9",
+                      "text": "Item 10",
+                      "placement": {
+                        "x": 12,
+                        "y": 10,
+                        "width": 140,
+                        "height": 24
+                      },
+                      "layer": "inner",
+                      "style": "label"
+                    }
+                  ],
+                  "style": "inventory_item_0"
+                },
+                {
+                  "type": "container",
+                  "id": "inventory_item_10",
+                  "placement": {
+                    "x": 190,
+                    "y": 0,
+                    "width": 170,
+                    "height": 48
+                  },
+                  "children": [
+                    {
+                      "type": "label",
+                      "id": "inventory_label_10",
+                      "text": "Item 11",
+                      "placement": {
+                        "x": 12,
+                        "y": 10,
+                        "width": 140,
+                        "height": 24
+                      },
+                      "layer": "inner",
+                      "style": "label"
+                    }
+                  ],
+                  "style": "inventory_item_1"
+                },
+                {
+                  "type": "container",
+                  "id": "inventory_item_11",
+                  "placement": {
+                    "x": 380,
+                    "y": 0,
+                    "width": 170,
+                    "height": 48
+                  },
+                  "children": [
+                    {
+                      "type": "label",
+                      "id": "inventory_label_11",
+                      "text": "Item 12",
+                      "placement": {
+                        "x": 12,
+                        "y": 10,
+                        "width": 140,
+                        "height": 24
+                      },
+                      "layer": "inner",
+                      "style": "label"
+                    }
+                  ],
+                  "style": "inventory_item_2"
+                }
+              ]
+            },
+            {
+              "type": "container",
+              "id": "inventory_row_4",
+              "placement": {
+                "x": 0,
+                "y": 248,
+                "width": 570,
+                "height": 48
+              },
+              "children": [
+                {
+                  "type": "container",
+                  "id": "inventory_item_12",
+                  "placement": {
+                    "x": 0,
+                    "y": 0,
+                    "width": 170,
+                    "height": 48
+                  },
+                  "children": [
+                    {
+                      "type": "label",
+                      "id": "inventory_label_12",
+                      "text": "Item 13",
+                      "placement": {
+                        "x": 12,
+                        "y": 10,
+                        "width": 140,
+                        "height": 24
+                      },
+                      "layer": "inner",
+                      "style": "label"
+                    }
+                  ],
+                  "style": "inventory_item_0"
+                },
+                {
+                  "type": "container",
+                  "id": "inventory_item_13",
+                  "placement": {
+                    "x": 190,
+                    "y": 0,
+                    "width": 170,
+                    "height": 48
+                  },
+                  "children": [
+                    {
+                      "type": "label",
+                      "id": "inventory_label_13",
+                      "text": "Item 14",
+                      "placement": {
+                        "x": 12,
+                        "y": 10,
+                        "width": 140,
+                        "height": 24
+                      },
+                      "layer": "inner",
+                      "style": "label"
+                    }
+                  ],
+                  "style": "inventory_item_1"
+                },
+                {
+                  "type": "container",
+                  "id": "inventory_item_14",
+                  "placement": {
+                    "x": 380,
+                    "y": 0,
+                    "width": 170,
+                    "height": 48
+                  },
+                  "children": [
+                    {
+                      "type": "label",
+                      "id": "inventory_label_14",
+                      "text": "Item 15",
+                      "placement": {
+                        "x": 12,
+                        "y": 10,
+                        "width": 140,
+                        "height": 24
+                      },
+                      "layer": "inner",
+                      "style": "label"
+                    }
+                  ],
+                  "style": "inventory_item_2"
+                }
+              ]
+            },
+            {
+              "type": "container",
+              "id": "inventory_row_5",
+              "placement": {
+                "x": 0,
+                "y": 310,
+                "width": 570,
+                "height": 48
+              },
+              "children": [
+                {
+                  "type": "container",
+                  "id": "inventory_item_15",
+                  "placement": {
+                    "x": 0,
+                    "y": 0,
+                    "width": 170,
+                    "height": 48
+                  },
+                  "children": [
+                    {
+                      "type": "label",
+                      "id": "inventory_label_15",
+                      "text": "Item 16",
+                      "placement": {
+                        "x": 12,
+                        "y": 10,
+                        "width": 140,
+                        "height": 24
+                      },
+                      "layer": "inner",
+                      "style": "label"
+                    }
+                  ],
+                  "style": "inventory_item_0"
+                },
+                {
+                  "type": "container",
+                  "id": "inventory_item_16",
+                  "placement": {
+                    "x": 190,
+                    "y": 0,
+                    "width": 170,
+                    "height": 48
+                  },
+                  "children": [
+                    {
+                      "type": "label",
+                      "id": "inventory_label_16",
+                      "text": "Item 17",
+                      "placement": {
+                        "x": 12,
+                        "y": 10,
+                        "width": 140,
+                        "height": 24
+                      },
+                      "layer": "inner",
+                      "style": "label"
+                    }
+                  ],
+                  "style": "inventory_item_1"
+                },
+                {
+                  "type": "container",
+                  "id": "inventory_item_17",
+                  "placement": {
+                    "x": 380,
+                    "y": 0,
+                    "width": 170,
+                    "height": 48
+                  },
+                  "children": [
+                    {
+                      "type": "label",
+                      "id": "inventory_label_17",
+                      "text": "Item 18",
+                      "placement": {
+                        "x": 12,
+                        "y": 10,
+                        "width": 140,
+                        "height": 24
+                      },
+                      "layer": "inner",
+                      "style": "label"
+                    }
+                  ],
+                  "style": "inventory_item_2"
+                }
+              ]
+            },
+            {
+              "type": "container",
+              "id": "inventory_row_6",
+              "placement": {
+                "x": 0,
+                "y": 372,
+                "width": 570,
+                "height": 48
+              },
+              "children": [
+                {
+                  "type": "container",
+                  "id": "inventory_item_18",
+                  "placement": {
+                    "x": 0,
+                    "y": 0,
+                    "width": 170,
+                    "height": 48
+                  },
+                  "children": [
+                    {
+                      "type": "label",
+                      "id": "inventory_label_18",
+                      "text": "Item 19",
+                      "placement": {
+                        "x": 12,
+                        "y": 10,
+                        "width": 140,
+                        "height": 24
+                      },
+                      "layer": "inner",
+                      "style": "label"
+                    }
+                  ],
+                  "style": "inventory_item_0"
+                },
+                {
+                  "type": "container",
+                  "id": "inventory_item_19",
+                  "placement": {
+                    "x": 190,
+                    "y": 0,
+                    "width": 170,
+                    "height": 48
+                  },
+                  "children": [
+                    {
+                      "type": "label",
+                      "id": "inventory_label_19",
+                      "text": "Item 20",
+                      "placement": {
+                        "x": 12,
+                        "y": 10,
+                        "width": 140,
+                        "height": 24
+                      },
+                      "layer": "inner",
+                      "style": "label"
+                    }
+                  ],
+                  "style": "inventory_item_1"
+                },
+                {
+                  "type": "container",
+                  "id": "inventory_item_20",
+                  "placement": {
+                    "x": 380,
+                    "y": 0,
+                    "width": 170,
+                    "height": 48
+                  },
+                  "children": [
+                    {
+                      "type": "label",
+                      "id": "inventory_label_20",
+                      "text": "Item 21",
+                      "placement": {
+                        "x": 12,
+                        "y": 10,
+                        "width": 140,
+                        "height": 24
+                      },
+                      "layer": "inner",
+                      "style": "label"
+                    }
+                  ],
+                  "style": "inventory_item_2"
+                }
+              ]
+            },
+            {
+              "type": "container",
+              "id": "inventory_row_7",
+              "placement": {
+                "x": 0,
+                "y": 434,
+                "width": 570,
+                "height": 48
+              },
+              "children": [
+                {
+                  "type": "container",
+                  "id": "inventory_item_21",
+                  "placement": {
+                    "x": 0,
+                    "y": 0,
+                    "width": 170,
+                    "height": 48
+                  },
+                  "children": [
+                    {
+                      "type": "label",
+                      "id": "inventory_label_21",
+                      "text": "Item 22",
+                      "placement": {
+                        "x": 12,
+                        "y": 10,
+                        "width": 140,
+                        "height": 24
+                      },
+                      "layer": "inner",
+                      "style": "label"
+                    }
+                  ],
+                  "style": "inventory_item_0"
+                },
+                {
+                  "type": "container",
+                  "id": "inventory_item_22",
+                  "placement": {
+                    "x": 190,
+                    "y": 0,
+                    "width": 170,
+                    "height": 48
+                  },
+                  "children": [
+                    {
+                      "type": "label",
+                      "id": "inventory_label_22",
+                      "text": "Item 23",
+                      "placement": {
+                        "x": 12,
+                        "y": 10,
+                        "width": 140,
+                        "height": 24
+                      },
+                      "layer": "inner",
+                      "style": "label"
+                    }
+                  ],
+                  "style": "inventory_item_1"
+                },
+                {
+                  "type": "container",
+                  "id": "inventory_item_23",
+                  "placement": {
+                    "x": 380,
+                    "y": 0,
+                    "width": 170,
+                    "height": 48
+                  },
+                  "children": [
+                    {
+                      "type": "label",
+                      "id": "inventory_label_23",
+                      "text": "Item 24",
+                      "placement": {
+                        "x": 12,
+                        "y": 10,
+                        "width": 140,
+                        "height": 24
+                      },
+                      "layer": "inner",
+                      "style": "label"
+                    }
+                  ],
+                  "style": "inventory_item_2"
+                }
+              ]
+            },
+            {
+              "type": "button",
+              "id": "inventory_window_confirm",
+              "text": "Confirm",
+              "action": 2,
+              "placement": {
+                "x": 142,
+                "y": 14,
+                "width": 120,
+                "height": 36,
+                "align_x": "end",
+                "align_y": "end"
+              },
+              "layer": "outer",
+              "style": "button"
+            },
+            {
+              "type": "button",
+              "id": "inventory_window_cancel",
+              "text": "Cancel",
+              "action": 3,
+              "placement": {
+                "x": 16,
+                "y": 14,
+                "width": 110,
+                "height": 36,
+                "align_x": "end",
+                "align_y": "end"
+              },
+              "layer": "outer",
+              "style": "button"
+            }
+          ],
+          "margins": [
+            58,
+            60,
+            26,
+            26
+          ],
+          "scrollable": true,
+          "resizable": true,
+          "draggable": true,
+          "drag_region": [
+            0,
+            0,
+            0,
+            58
+          ],
+          "scenarios": [
+            1
+          ],
+          "style": "window"
+        },
+        {
+          "type": "container",
+          "id": "alignment_gallery",
+          "placement": {
+            "x": 130,
+            "y": 90,
+            "width": 600,
+            "height": 420
+          },
+          "children": [
+            {
+              "type": "button",
+              "id": "align_0_0",
+              "text": "Start / Start",
+              "action": 100,
+              "placement": {
+                "x": 12,
+                "y": 12,
+                "width": 155,
+                "height": 35,
+                "align_x": "start",
+                "align_y": "start"
+              },
+              "layer": "inner",
+              "style": "button"
+            },
+            {
+              "type": "button",
+              "id": "align_1_0",
+              "text": "Center / Start",
+              "action": 101,
+              "placement": {
+                "x": 12,
+                "y": 12,
+                "width": 155,
+                "height": 35,
+                "align_x": "center",
+                "align_y": "start"
+              },
+              "layer": "inner",
+              "style": "button"
+            },
+            {
+              "type": "button",
+              "id": "align_2_0",
+              "text": "End / Start",
+              "action": 102,
+              "placement": {
+                "x": 12,
+                "y": 12,
+                "width": 155,
+                "height": 35,
+                "align_x": "end",
+                "align_y": "start"
+              },
+              "layer": "inner",
+              "style": "button"
+            },
+            {
+              "type": "button",
+              "id": "align_0_1",
+              "text": "Start / Center",
+              "action": 103,
+              "placement": {
+                "x": 12,
+                "y": 12,
+                "width": 155,
+                "height": 35,
+                "align_x": "start",
+                "align_y": "center"
+              },
+              "layer": "inner",
+              "style": "button"
+            },
+            {
+              "type": "button",
+              "id": "align_1_1",
+              "text": "Center / Center",
+              "action": 104,
+              "placement": {
+                "x": 12,
+                "y": 12,
+                "width": 155,
+                "height": 35,
+                "align_x": "center",
+                "align_y": "center"
+              },
+              "layer": "inner",
+              "style": "button"
+            },
+            {
+              "type": "button",
+              "id": "align_2_1",
+              "text": "End / Center",
+              "action": 105,
+              "placement": {
+                "x": 12,
+                "y": 12,
+                "width": 155,
+                "height": 35,
+                "align_x": "end",
+                "align_y": "center"
+              },
+              "layer": "inner",
+              "style": "button"
+            },
+            {
+              "type": "button",
+              "id": "align_0_2",
+              "text": "Start / End",
+              "action": 106,
+              "placement": {
+                "x": 12,
+                "y": 12,
+                "width": 155,
+                "height": 35,
+                "align_x": "start",
+                "align_y": "end"
+              },
+              "layer": "inner",
+              "style": "button"
+            },
+            {
+              "type": "button",
+              "id": "align_1_2",
+              "text": "Center / End",
+              "action": 107,
+              "placement": {
+                "x": 12,
+                "y": 12,
+                "width": 155,
+                "height": 35,
+                "align_x": "center",
+                "align_y": "end"
+              },
+              "layer": "inner",
+              "style": "button"
+            },
+            {
+              "type": "button",
+              "id": "align_2_2",
+              "text": "End / End",
+              "action": 108,
+              "placement": {
+                "x": 12,
+                "y": 12,
+                "width": 155,
+                "height": 35,
+                "align_x": "end",
+                "align_y": "end"
+              },
+              "layer": "inner",
+              "style": "button"
+            }
+          ],
+          "resizable": true,
+          "scenarios": [
+            3
+          ],
+          "style": "gallery_panel"
+        },
+        {
+          "type": "label",
+          "id": "input_heading",
+          "text": "Input Demo - click the field and type",
+          "placement": {
+            "x": 80,
+            "y": 70,
+            "width": 700,
+            "height": 36
+          },
+          "layer": "inner",
+          "scenarios": [
+            4
+          ],
+          "style": "label"
+        },
+        {
+          "type": "input",
+          "id": "main_input",
+          "placeholder": "Type here",
+          "action": 42,
+          "placement": {
+            "x": 80,
+            "y": 140,
+            "width": 380,
+            "height": 44
+          },
+          "scenarios": [
+            4
+          ],
+          "style": "control"
+        },
+        {
+          "type": "combo",
+          "id": "main_combo",
+          "items": [
+            "First",
+            "Second",
+            "Third",
+            "Fourth",
+            "Fifth",
+            "Sixth",
+            "Seventh"
+          ],
+          "action": 40,
+          "placement": {
+            "x": 80,
+            "y": 215,
+            "width": 210,
+            "height": 42
+          },
+          "scenarios": [
+            4
+          ],
+          "style": "control"
+        },
+        {
+          "type": "button",
+          "id": "main_submit",
+          "text": "Submit",
+          "action": 41,
+          "placement": {
+            "x": 80,
+            "y": 285,
+            "width": 130,
+            "height": 42
+          },
+          "layer": "inner",
+          "style": "button",
+          "scenarios": [
+            4
+          ]
+        }
+      ]
+    },
+    {
+      "id": "game",
+      "name": "Gameplay",
+      "children": [
+        {
+          "type": "label",
+          "id": "game_heading",
+          "text": "Gameplay",
+          "placement": {
+            "x": 30,
+            "y": 25,
+            "width": 300,
+            "height": 40
+          },
+          "layer": "inner",
+          "scenarios": [
+            0,
+            1,
+            2
+          ],
+          "style": "label"
+        },
+        {
+          "type": "button",
+          "id": "open_components",
+          "text": "Open Components Window",
+          "action": 13,
+          "placement": {
+            "x": 200,
+            "y": 16,
+            "width": 300,
+            "height": 44
+          },
+          "layer": "outer",
+          "style": "button",
+          "scenarios": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "type": "button",
+          "id": "open_scroll",
+          "text": "Open Scroll Window",
+          "action": 18,
+          "placement": {
+            "x": 520,
+            "y": 16,
+            "width": 250,
+            "height": 44
+          },
+          "layer": "outer",
+          "style": "button",
+          "scenarios": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "type": "button",
+          "id": "go_menu",
+          "text": "Main Menu",
+          "action": 12,
+          "placement": {
+            "x": 16,
+            "y": 16,
+            "width": 150,
+            "height": 44,
+            "align_x": "end"
+          },
+          "layer": "outer",
+          "style": "button",
+          "scenarios": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "type": "image",
+          "id": "gameplay_image",
+          "sprite": "gameplay",
+          "placement": {
+            "x": 0,
+            "y": 0,
+            "width": 107,
+            "height": 204,
+            "align_x": "center",
+            "align_y": "center"
+          },
+          "scenarios": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "type": "container",
+          "id": "components_window",
+          "placement": {
+            "x": 0,
+            "y": 0,
+            "width": 700,
+            "height": 500,
+            "align_x": "center",
+            "align_y": "center",
+            "visible": false
+          },
+          "children": [
+            {
+              "type": "label",
+              "id": "components_title",
+              "text": "UI Components",
+              "placement": {
+                "x": 24,
+                "y": 14,
+                "width": 350,
+                "height": 30
+              },
+              "layer": "outer",
+              "style": "label"
+            },
+            {
+              "type": "button",
+              "id": "components_close",
+              "text": "X",
+              "action": 14,
+              "placement": {
+                "x": 18,
+                "y": 10,
+                "width": 42,
+                "height": 34,
+                "align_x": "end"
+              },
+              "layer": "outer",
+              "style": "button"
+            },
+            {
+              "type": "label",
+              "id": "components_static_label",
+              "text": "Label: static text",
+              "placement": {
+                "x": 20,
+                "y": 18,
+                "width": 300,
+                "height": 28
+              },
+              "layer": "inner",
+              "style": "label"
+            },
+            {
+              "type": "button",
+              "id": "components_click",
+              "text": "Click me",
+              "action": 15,
+              "placement": {
+                "x": 20,
+                "y": 60,
+                "width": 130,
+                "height": 38
+              },
+              "layer": "inner",
+              "style": "button"
+            },
+            {
+              "type": "button",
+              "id": "components_disabled",
+              "text": "Disabled",
+              "action": 16,
+              "placement": {
+                "x": 166,
+                "y": 60,
+                "width": 130,
+                "height": 38
+              },
+              "layer": "inner",
+              "style": "button",
+              "enabled": false
+            },
+            {
+              "type": "label",
+              "id": "button_status",
+              "text": "Button: ready",
+              "placement": {
+                "x": 310,
+                "y": 66,
+                "width": 260,
+                "height": 28
+              },
+              "layer": "inner",
+              "style": "label",
+              "font": "myfont18"
+            },
+            {
+              "type": "label",
+              "id": "input_label",
+              "text": "Input",
+              "placement": {
+                "x": 20,
+                "y": 118,
+                "width": 200,
+                "height": 28
+              },
+              "layer": "inner",
+              "style": "label"
+            },
+            {
+              "type": "input",
+              "id": "components_input",
+              "placeholder": "Type here",
+              "action": 43,
+              "placement": {
+                "x": 20,
+                "y": 150,
+                "width": 290,
+                "height": 42
+              },
+              "style": "control"
+            },
+            {
+              "type": "label",
+              "id": "combo_label",
+              "text": "Combo",
+              "placement": {
+                "x": 20,
+                "y": 211,
+                "width": 200,
+                "height": 28
+              },
+              "layer": "inner",
+              "style": "label"
+            },
+            {
+              "type": "combo",
+              "id": "components_combo",
+              "items": [
+                "First",
+                "Second",
+                "Third",
+                "Fourth",
+                "Fifth",
+                "Sixth",
+                "Seventh"
+              ],
+              "action": 17,
+              "visible_lines": 4,
+              "placement": {
+                "x": 20,
+                "y": 243,
+                "width": 290,
+                "height": 42
+              },
+              "style": "control"
+            },
+            {
+              "type": "label",
+              "id": "image_label",
+              "text": "Image",
+              "placement": {
+                "x": 460,
+                "y": 18,
+                "width": 160,
+                "height": 28
+              },
+              "layer": "inner",
+              "style": "label"
+            },
+            {
+              "type": "image",
+              "id": "components_image",
+              "sprite": "gameplay",
+              "placement": {
+                "x": 470,
+                "y": 54,
+                "width": 107,
+                "height": 204
+              }
+            },
+            {
+              "type": "container",
+              "id": "components_nested_panel",
+              "placement": {
+                "x": 20,
+                "y": 310,
+                "width": 620,
+                "height": 94
+              },
+              "children": [
+                {
+                  "type": "label",
+                  "id": "nested_label",
+                  "text": "Container: a nested panel",
+                  "placement": {
+                    "x": 16,
+                    "y": 14,
+                    "width": 400,
+                    "height": 28
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "label",
+                  "id": "nested_hint",
+                  "text": "Drag the title bar or resize the window at its edges.",
+                  "placement": {
+                    "x": 16,
+                    "y": 48,
+                    "width": 560,
+                    "height": 28
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                }
+              ],
+              "style": "nested_panel"
+            }
+          ],
+          "margins": [
+            54,
+            20,
+            20,
+            20
+          ],
+          "resizable": true,
+          "draggable": true,
+          "drag_region": [
+            0,
+            0,
+            0,
+            54
+          ],
+          "scenarios": [
+            0,
+            1,
+            2
+          ],
+          "style": "window"
+        },
+        {
+          "type": "container",
+          "id": "scroll_window",
+          "placement": {
+            "x": 0,
+            "y": 0,
+            "width": 720,
+            "height": 520,
+            "align_x": "center",
+            "align_y": "center",
+            "visible": false
+          },
+          "children": [
+            {
+              "type": "label",
+              "id": "scroll_title",
+              "text": "Scrollable Gallery",
+              "placement": {
+                "x": 24,
+                "y": 14,
+                "width": 420,
+                "height": 30
+              },
+              "layer": "outer",
+              "style": "label"
+            },
+            {
+              "type": "button",
+              "id": "scroll_close",
+              "text": "X",
+              "action": 19,
+              "placement": {
+                "x": 18,
+                "y": 10,
+                "width": 42,
+                "height": 34,
+                "align_x": "end"
+              },
+              "layer": "outer",
+              "style": "button"
+            },
+            {
+              "type": "container",
+              "id": "scroll_row_0",
+              "placement": {
+                "x": 16,
+                "y": 16,
+                "width": 640,
+                "height": 174
+              },
+              "children": [
+                {
+                  "type": "label",
+                  "id": "scroll_entry_title_0",
+                  "text": "Gallery entry 1",
+                  "placement": {
+                    "x": 20,
+                    "y": 18,
+                    "width": 390,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "label",
+                  "id": "scroll_entry_note_0",
+                  "text": "A long list of labels and images.",
+                  "placement": {
+                    "x": 20,
+                    "y": 61,
+                    "width": 405,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "label",
+                  "id": "scroll_entry_hint_0",
+                  "text": "Scroll down for the next entry.",
+                  "placement": {
+                    "x": 20,
+                    "y": 105,
+                    "width": 390,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "image",
+                  "id": "scroll_image_0_0",
+                  "sprite": "gameplay",
+                  "placement": {
+                    "x": 440,
+                    "y": 24,
+                    "width": 60,
+                    "height": 114
+                  }
+                },
+                {
+                  "type": "image",
+                  "id": "scroll_image_0_1",
+                  "sprite": "gameplay",
+                  "placement": {
+                    "x": 526,
+                    "y": 24,
+                    "width": 60,
+                    "height": 114,
+                    "visible": false
+                  }
+                }
+              ],
+              "style": "scroll_row_0"
+            },
+            {
+              "type": "container",
+              "id": "scroll_row_1",
+              "placement": {
+                "x": 16,
+                "y": 206,
+                "width": 640,
+                "height": 174
+              },
+              "children": [
+                {
+                  "type": "label",
+                  "id": "scroll_entry_title_1",
+                  "text": "Gallery entry 2",
+                  "placement": {
+                    "x": 20,
+                    "y": 18,
+                    "width": 390,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "label",
+                  "id": "scroll_entry_note_1",
+                  "text": "Each picture uses the same sprite resource.",
+                  "placement": {
+                    "x": 20,
+                    "y": 61,
+                    "width": 405,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "label",
+                  "id": "scroll_entry_hint_1",
+                  "text": "Scroll down for the next entry.",
+                  "placement": {
+                    "x": 20,
+                    "y": 105,
+                    "width": 390,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "image",
+                  "id": "scroll_image_1_0",
+                  "sprite": "gameplay",
+                  "placement": {
+                    "x": 440,
+                    "y": 24,
+                    "width": 60,
+                    "height": 114
+                  }
+                },
+                {
+                  "type": "image",
+                  "id": "scroll_image_1_1",
+                  "sprite": "gameplay",
+                  "placement": {
+                    "x": 526,
+                    "y": 24,
+                    "width": 60,
+                    "height": 114,
+                    "visible": false
+                  }
+                }
+              ],
+              "style": "scroll_row_1"
+            },
+            {
+              "type": "container",
+              "id": "scroll_row_2",
+              "placement": {
+                "x": 16,
+                "y": 396,
+                "width": 640,
+                "height": 174
+              },
+              "children": [
+                {
+                  "type": "label",
+                  "id": "scroll_entry_title_2",
+                  "text": "Gallery entry 3",
+                  "placement": {
+                    "x": 20,
+                    "y": 18,
+                    "width": 390,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "label",
+                  "id": "scroll_entry_note_2",
+                  "text": "The image positions change when reopened.",
+                  "placement": {
+                    "x": 20,
+                    "y": 61,
+                    "width": 405,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "label",
+                  "id": "scroll_entry_hint_2",
+                  "text": "Scroll down for the next entry.",
+                  "placement": {
+                    "x": 20,
+                    "y": 105,
+                    "width": 390,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "image",
+                  "id": "scroll_image_2_0",
+                  "sprite": "gameplay",
+                  "placement": {
+                    "x": 440,
+                    "y": 24,
+                    "width": 60,
+                    "height": 114
+                  }
+                },
+                {
+                  "type": "image",
+                  "id": "scroll_image_2_1",
+                  "sprite": "gameplay",
+                  "placement": {
+                    "x": 526,
+                    "y": 24,
+                    "width": 60,
+                    "height": 114,
+                    "visible": false
+                  }
+                }
+              ],
+              "style": "scroll_row_2"
+            },
+            {
+              "type": "container",
+              "id": "scroll_row_3",
+              "placement": {
+                "x": 16,
+                "y": 586,
+                "width": 640,
+                "height": 174
+              },
+              "children": [
+                {
+                  "type": "label",
+                  "id": "scroll_entry_title_3",
+                  "text": "Gallery entry 4",
+                  "placement": {
+                    "x": 20,
+                    "y": 18,
+                    "width": 390,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "label",
+                  "id": "scroll_entry_note_3",
+                  "text": "Use the wheel to explore the content below.",
+                  "placement": {
+                    "x": 20,
+                    "y": 61,
+                    "width": 405,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "label",
+                  "id": "scroll_entry_hint_3",
+                  "text": "Scroll down for the next entry.",
+                  "placement": {
+                    "x": 20,
+                    "y": 105,
+                    "width": 390,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "image",
+                  "id": "scroll_image_3_0",
+                  "sprite": "gameplay",
+                  "placement": {
+                    "x": 440,
+                    "y": 24,
+                    "width": 60,
+                    "height": 114
+                  }
+                },
+                {
+                  "type": "image",
+                  "id": "scroll_image_3_1",
+                  "sprite": "gameplay",
+                  "placement": {
+                    "x": 526,
+                    "y": 24,
+                    "width": 60,
+                    "height": 114,
+                    "visible": false
+                  }
+                }
+              ],
+              "style": "scroll_row_0"
+            },
+            {
+              "type": "container",
+              "id": "scroll_row_4",
+              "placement": {
+                "x": 16,
+                "y": 776,
+                "width": 640,
+                "height": 174
+              },
+              "children": [
+                {
+                  "type": "label",
+                  "id": "scroll_entry_title_4",
+                  "text": "Gallery entry 5",
+                  "placement": {
+                    "x": 20,
+                    "y": 18,
+                    "width": 390,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "label",
+                  "id": "scroll_entry_note_4",
+                  "text": "The title bar stays in place while scrolling.",
+                  "placement": {
+                    "x": 20,
+                    "y": 61,
+                    "width": 405,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "label",
+                  "id": "scroll_entry_hint_4",
+                  "text": "Scroll down for the next entry.",
+                  "placement": {
+                    "x": 20,
+                    "y": 105,
+                    "width": 390,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "image",
+                  "id": "scroll_image_4_0",
+                  "sprite": "gameplay",
+                  "placement": {
+                    "x": 440,
+                    "y": 24,
+                    "width": 60,
+                    "height": 114
+                  }
+                },
+                {
+                  "type": "image",
+                  "id": "scroll_image_4_1",
+                  "sprite": "gameplay",
+                  "placement": {
+                    "x": 526,
+                    "y": 24,
+                    "width": 60,
+                    "height": 114,
+                    "visible": false
+                  }
+                }
+              ],
+              "style": "scroll_row_1"
+            },
+            {
+              "type": "container",
+              "id": "scroll_row_5",
+              "placement": {
+                "x": 16,
+                "y": 966,
+                "width": 640,
+                "height": 174
+              },
+              "children": [
+                {
+                  "type": "label",
+                  "id": "scroll_entry_title_5",
+                  "text": "Gallery entry 6",
+                  "placement": {
+                    "x": 20,
+                    "y": 18,
+                    "width": 390,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "label",
+                  "id": "scroll_entry_note_5",
+                  "text": "Drag this window or resize it at an edge.",
+                  "placement": {
+                    "x": 20,
+                    "y": 61,
+                    "width": 405,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "label",
+                  "id": "scroll_entry_hint_5",
+                  "text": "Scroll down for the next entry.",
+                  "placement": {
+                    "x": 20,
+                    "y": 105,
+                    "width": 390,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "image",
+                  "id": "scroll_image_5_0",
+                  "sprite": "gameplay",
+                  "placement": {
+                    "x": 440,
+                    "y": 24,
+                    "width": 60,
+                    "height": 114
+                  }
+                },
+                {
+                  "type": "image",
+                  "id": "scroll_image_5_1",
+                  "sprite": "gameplay",
+                  "placement": {
+                    "x": 526,
+                    "y": 24,
+                    "width": 60,
+                    "height": 114,
+                    "visible": false
+                  }
+                }
+              ],
+              "style": "scroll_row_2"
+            },
+            {
+              "type": "container",
+              "id": "scroll_row_6",
+              "placement": {
+                "x": 16,
+                "y": 1156,
+                "width": 640,
+                "height": 174
+              },
+              "children": [
+                {
+                  "type": "label",
+                  "id": "scroll_entry_title_6",
+                  "text": "Gallery entry 7",
+                  "placement": {
+                    "x": 20,
+                    "y": 18,
+                    "width": 390,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "label",
+                  "id": "scroll_entry_note_6",
+                  "text": "A long list of labels and images.",
+                  "placement": {
+                    "x": 20,
+                    "y": 61,
+                    "width": 405,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "label",
+                  "id": "scroll_entry_hint_6",
+                  "text": "Scroll down for the next entry.",
+                  "placement": {
+                    "x": 20,
+                    "y": 105,
+                    "width": 390,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "image",
+                  "id": "scroll_image_6_0",
+                  "sprite": "gameplay",
+                  "placement": {
+                    "x": 440,
+                    "y": 24,
+                    "width": 60,
+                    "height": 114
+                  }
+                },
+                {
+                  "type": "image",
+                  "id": "scroll_image_6_1",
+                  "sprite": "gameplay",
+                  "placement": {
+                    "x": 526,
+                    "y": 24,
+                    "width": 60,
+                    "height": 114,
+                    "visible": false
+                  }
+                }
+              ],
+              "style": "scroll_row_0"
+            },
+            {
+              "type": "container",
+              "id": "scroll_row_7",
+              "placement": {
+                "x": 16,
+                "y": 1346,
+                "width": 640,
+                "height": 174
+              },
+              "children": [
+                {
+                  "type": "label",
+                  "id": "scroll_entry_title_7",
+                  "text": "Gallery entry 8",
+                  "placement": {
+                    "x": 20,
+                    "y": 18,
+                    "width": 390,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "label",
+                  "id": "scroll_entry_note_7",
+                  "text": "Each picture uses the same sprite resource.",
+                  "placement": {
+                    "x": 20,
+                    "y": 61,
+                    "width": 405,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "label",
+                  "id": "scroll_entry_hint_7",
+                  "text": "Scroll down for the next entry.",
+                  "placement": {
+                    "x": 20,
+                    "y": 105,
+                    "width": 390,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "image",
+                  "id": "scroll_image_7_0",
+                  "sprite": "gameplay",
+                  "placement": {
+                    "x": 440,
+                    "y": 24,
+                    "width": 60,
+                    "height": 114
+                  }
+                },
+                {
+                  "type": "image",
+                  "id": "scroll_image_7_1",
+                  "sprite": "gameplay",
+                  "placement": {
+                    "x": 526,
+                    "y": 24,
+                    "width": 60,
+                    "height": 114,
+                    "visible": false
+                  }
+                }
+              ],
+              "style": "scroll_row_1"
+            },
+            {
+              "type": "container",
+              "id": "scroll_row_8",
+              "placement": {
+                "x": 16,
+                "y": 1536,
+                "width": 640,
+                "height": 174
+              },
+              "children": [
+                {
+                  "type": "label",
+                  "id": "scroll_entry_title_8",
+                  "text": "Gallery entry 9",
+                  "placement": {
+                    "x": 20,
+                    "y": 18,
+                    "width": 390,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "label",
+                  "id": "scroll_entry_note_8",
+                  "text": "The image positions change when reopened.",
+                  "placement": {
+                    "x": 20,
+                    "y": 61,
+                    "width": 405,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "label",
+                  "id": "scroll_entry_hint_8",
+                  "text": "Scroll down for the next entry.",
+                  "placement": {
+                    "x": 20,
+                    "y": 105,
+                    "width": 390,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "image",
+                  "id": "scroll_image_8_0",
+                  "sprite": "gameplay",
+                  "placement": {
+                    "x": 440,
+                    "y": 24,
+                    "width": 60,
+                    "height": 114
+                  }
+                },
+                {
+                  "type": "image",
+                  "id": "scroll_image_8_1",
+                  "sprite": "gameplay",
+                  "placement": {
+                    "x": 526,
+                    "y": 24,
+                    "width": 60,
+                    "height": 114,
+                    "visible": false
+                  }
+                }
+              ],
+              "style": "scroll_row_2"
+            },
+            {
+              "type": "container",
+              "id": "scroll_row_9",
+              "placement": {
+                "x": 16,
+                "y": 1726,
+                "width": 640,
+                "height": 174
+              },
+              "children": [
+                {
+                  "type": "label",
+                  "id": "scroll_entry_title_9",
+                  "text": "Gallery entry 10",
+                  "placement": {
+                    "x": 20,
+                    "y": 18,
+                    "width": 390,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "label",
+                  "id": "scroll_entry_note_9",
+                  "text": "Use the wheel to explore the content below.",
+                  "placement": {
+                    "x": 20,
+                    "y": 61,
+                    "width": 405,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "label",
+                  "id": "scroll_entry_hint_9",
+                  "text": "Scroll down for the next entry.",
+                  "placement": {
+                    "x": 20,
+                    "y": 105,
+                    "width": 390,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "image",
+                  "id": "scroll_image_9_0",
+                  "sprite": "gameplay",
+                  "placement": {
+                    "x": 440,
+                    "y": 24,
+                    "width": 60,
+                    "height": 114
+                  }
+                },
+                {
+                  "type": "image",
+                  "id": "scroll_image_9_1",
+                  "sprite": "gameplay",
+                  "placement": {
+                    "x": 526,
+                    "y": 24,
+                    "width": 60,
+                    "height": 114,
+                    "visible": false
+                  }
+                }
+              ],
+              "style": "scroll_row_0"
+            },
+            {
+              "type": "container",
+              "id": "scroll_row_10",
+              "placement": {
+                "x": 16,
+                "y": 1916,
+                "width": 640,
+                "height": 174
+              },
+              "children": [
+                {
+                  "type": "label",
+                  "id": "scroll_entry_title_10",
+                  "text": "Gallery entry 11",
+                  "placement": {
+                    "x": 20,
+                    "y": 18,
+                    "width": 390,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "label",
+                  "id": "scroll_entry_note_10",
+                  "text": "The title bar stays in place while scrolling.",
+                  "placement": {
+                    "x": 20,
+                    "y": 61,
+                    "width": 405,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "label",
+                  "id": "scroll_entry_hint_10",
+                  "text": "Scroll down for the next entry.",
+                  "placement": {
+                    "x": 20,
+                    "y": 105,
+                    "width": 390,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "image",
+                  "id": "scroll_image_10_0",
+                  "sprite": "gameplay",
+                  "placement": {
+                    "x": 440,
+                    "y": 24,
+                    "width": 60,
+                    "height": 114
+                  }
+                },
+                {
+                  "type": "image",
+                  "id": "scroll_image_10_1",
+                  "sprite": "gameplay",
+                  "placement": {
+                    "x": 526,
+                    "y": 24,
+                    "width": 60,
+                    "height": 114,
+                    "visible": false
+                  }
+                }
+              ],
+              "style": "scroll_row_1"
+            },
+            {
+              "type": "container",
+              "id": "scroll_row_11",
+              "placement": {
+                "x": 16,
+                "y": 2106,
+                "width": 640,
+                "height": 174
+              },
+              "children": [
+                {
+                  "type": "label",
+                  "id": "scroll_entry_title_11",
+                  "text": "Gallery entry 12",
+                  "placement": {
+                    "x": 20,
+                    "y": 18,
+                    "width": 390,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "label",
+                  "id": "scroll_entry_note_11",
+                  "text": "Drag this window or resize it at an edge.",
+                  "placement": {
+                    "x": 20,
+                    "y": 61,
+                    "width": 405,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "label",
+                  "id": "scroll_entry_hint_11",
+                  "text": "Scroll down for the next entry.",
+                  "placement": {
+                    "x": 20,
+                    "y": 105,
+                    "width": 390,
+                    "height": 30
+                  },
+                  "layer": "inner",
+                  "style": "label"
+                },
+                {
+                  "type": "image",
+                  "id": "scroll_image_11_0",
+                  "sprite": "gameplay",
+                  "placement": {
+                    "x": 440,
+                    "y": 24,
+                    "width": 60,
+                    "height": 114
+                  }
+                },
+                {
+                  "type": "image",
+                  "id": "scroll_image_11_1",
+                  "sprite": "gameplay",
+                  "placement": {
+                    "x": 526,
+                    "y": 24,
+                    "width": 60,
+                    "height": 114,
+                    "visible": false
+                  }
+                }
+              ],
+              "style": "scroll_row_2"
+            }
+          ],
+          "margins": [
+            56,
+            20,
+            24,
+            24
+          ],
+          "scrollable": true,
+          "resizable": true,
+          "draggable": true,
+          "drag_region": [
+            0,
+            0,
+            0,
+            56
+          ],
+          "scenarios": [
+            0,
+            1,
+            2
+          ],
+          "style": "window"
+        },
+        {
+          "type": "container",
+          "id": "hud_panel_0",
+          "placement": {
+            "x": 50,
+            "y": 100,
+            "width": 230,
+            "height": 180
+          },
+          "children": [
+            {
+              "type": "label",
+              "id": "hud_label_0",
+              "text": "HUD panel 1",
+              "placement": {
+                "x": 15,
+                "y": 20,
+                "width": 180,
+                "height": 25
+              },
+              "layer": "inner",
+              "style": "label"
+            },
+            {
+              "type": "button",
+              "id": "hud_action_0",
+              "text": "Action",
+              "action": 20,
+              "placement": {
+                "x": 15,
+                "y": 70,
+                "width": 110,
+                "height": 36
+              },
+              "layer": "inner",
+              "style": "button"
+            }
+          ],
+          "scenarios": [
+            2
+          ],
+          "style": "hud_panel_0"
+        },
+        {
+          "type": "container",
+          "id": "hud_panel_1",
+          "placement": {
+            "x": 310,
+            "y": 100,
+            "width": 230,
+            "height": 180
+          },
+          "children": [
+            {
+              "type": "label",
+              "id": "hud_label_1",
+              "text": "HUD panel 2",
+              "placement": {
+                "x": 15,
+                "y": 20,
+                "width": 180,
+                "height": 25
+              },
+              "layer": "inner",
+              "style": "label"
+            },
+            {
+              "type": "button",
+              "id": "hud_action_1",
+              "text": "Action",
+              "action": 21,
+              "placement": {
+                "x": 15,
+                "y": 70,
+                "width": 110,
+                "height": 36
+              },
+              "layer": "inner",
+              "style": "button"
+            }
+          ],
+          "scenarios": [
+            2
+          ],
+          "style": "hud_panel_1"
+        },
+        {
+          "type": "container",
+          "id": "hud_panel_2",
+          "placement": {
+            "x": 570,
+            "y": 100,
+            "width": 230,
+            "height": 180
+          },
+          "children": [
+            {
+              "type": "label",
+              "id": "hud_label_2",
+              "text": "HUD panel 3",
+              "placement": {
+                "x": 15,
+                "y": 20,
+                "width": 180,
+                "height": 25
+              },
+              "layer": "inner",
+              "style": "label"
+            },
+            {
+              "type": "button",
+              "id": "hud_action_2",
+              "text": "Action",
+              "action": 22,
+              "placement": {
+                "x": 15,
+                "y": 70,
+                "width": 110,
+                "height": 36
+              },
+              "layer": "inner",
+              "style": "button"
+            }
+          ],
+          "scenarios": [
+            2
+          ],
+          "style": "hud_panel_2"
+        }
+      ]
+    }
+  ]
+}
