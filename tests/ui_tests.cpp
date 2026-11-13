@@ -31,7 +31,8 @@ static void jsonLoadingTests() {
       {"id":"menu","name":"Ménu","children":[
         {"id":"panel1","type":"container","style":"panel",
          "placement":{"x":10,"y":10,"width":200,"height":150},
-         "margins":[10,0,10,0],"scrollable":true,"children":[
+         "margins":[10,0,10,0],"scrollable":true,
+         "follow_parent_resize":true,"children":[
           {"id":"go","type":"button","style":"button","text":"Go",
            "action":77,"placement":{"x":0,"y":0,"width":80,"height":30}},
           {"id":"caption","type":"label","style":"panel","text":"Hello",
@@ -58,6 +59,7 @@ static void jsonLoadingTests() {
     assert(ui.activeView() == result.document.views.at("menu"));
     auto panel = result.document.containers.at("panel1");
     assert(ui.container(panel)->scrollable);
+    assert(ui.container(panel)->followParentResize);
     assert(ui.container(panel)->margins.left == 10);
     assert(!result.document.elements.contains("only_other"));
     assert(ui.button(result.document.buttons.at("go"))->actionId == 77);
@@ -166,6 +168,10 @@ static void jsonLoadingTests() {
     {"id":"x","type":"button","text":"x","action":-1,
      "placement":{"x":0,"y":0,"width":10,"height":10}}
   ]}]})").error.empty());
+  assert(load(R"({"initial_view":"v","views":[{"id":"v","children":[
+    {"id":"x","type":"container","follow_parent_resize":"yes",
+     "placement":{"x":0,"y":0,"width":10,"height":10}}
+  ]}]})").error.find("follow_parent_resize") != std::string::npos);
   {
     std::ofstream out(path, std::ios::binary);
     out << R"({"initial_view":"v","views":[{"id":"v","action":91}]})";
@@ -221,6 +227,14 @@ static void demoJsonLoadingTest() {
                .getHeight());
     assert(loaded.document.views.size() == 2);
     assert(loaded.document.elements.contains("basic_window"));
+    assert(ui.container(loaded.document.containers.at("components_nested_panel"))
+               ->followParentResize);
+    assert(ui.setContainerSize(loaded.document.containers.at("components_window"),
+                               750, 550));
+    assert(ui.changeView(loaded.document.views.at("game")));
+    ui.update();
+    assert(near(ui.container(loaded.document.containers.at("components_nested_panel"))
+                    ->outer.w, 670));
     assert(!loaded.document.elements.contains("inventory_window"));
     assert(!ui.element(loaded.document.elements.at("basic_window"))
                 ->placement.visible);
@@ -292,7 +306,7 @@ static void hierarchyAndLayout() {
   assert(nest);
   auto cycle = ui.addInnerContainer(nested, parent, {0, 0, 20, 20});
   assert(!cycle);
-  for (int i = 0; i < 14; ++i)
+  for (size_t i = 0; i < INNER_BUFFER_SIZE - 2; ++i)
     assert(ui.addLabel(parent, ui.createLabel("x"), Layer::Inner,
                        {float(i), 0, 5, 5}));
   assert(!ui.addLabel(parent, ui.createLabel("overflow"), Layer::Inner,
@@ -438,6 +452,71 @@ static void alignmentAndResizeTests() {
   ui.update();
   assert(near(ui.container(c)->outer.w, 80) &&
          near(ui.container(c)->outer.h, 70));
+}
+static void followParentResizeTests() {
+  UIContext ui;
+  ui.setViewport(600, 400);
+  auto root = ui.rootContainer(ui.createView("follow"));
+  auto parent = ui.createContainer(300, 200);
+  auto parentElement = ui.addInnerContainer(root, parent, {50, 40, 300, 200});
+  assert(parentElement);
+  assert(ui.setMargins(parent, {10, 20, 15, 25}));
+  auto inner = ui.createContainer(200, 100);
+  auto innerElement = ui.addInnerContainer(parent, inner, {12, 8, 200, 100});
+  assert(innerElement);
+  assert(ui.setSizeLimits(inner, 170, 70, 250, 120));
+  assert(ui.setFollowParentResize(inner, true));
+  auto outer = ui.createContainer(100, 80);
+  auto outerElement = ui.addOuterContainer(parent, outer, {10, 6, 100, 80});
+  assert(outerElement);
+  assert(ui.setFollowParentResize(outer, true));
+  auto fixed = ui.createContainer(40, 30);
+  assert(ui.addInnerContainer(parent, fixed, {0, 0, 40, 30}));
+  auto grandchild = ui.createContainer(50, 30);
+  assert(ui.addInnerContainer(inner, grandchild, {0, 0, 50, 30}));
+  assert(ui.setFollowParentResize(grandchild, true));
+  ui.update();
+  assert(near(ui.container(inner)->outer.w, 200));
+  assert(near(ui.container(grandchild)->outer.w, 50));
+  assert(ui.setContainerSize(parent, 360, 230));
+  ui.update();
+  assert(near(ui.container(inner)->outer.w, 250));
+  assert(near(ui.container(inner)->outer.h, 120));
+  assert(near(ui.container(outer)->outer.w, 160));
+  assert(near(ui.container(outer)->outer.h, 110));
+  assert(near(ui.container(grandchild)->outer.w, 100));
+  assert(near(ui.container(grandchild)->outer.h, 50));
+  assert(near(ui.container(fixed)->outer.w, 40));
+  assert(near(ui.container(inner)->outer.x, 77));
+  assert(near(ui.element(innerElement.value)->placement.width, 250));
+  assert(ui.setContainerSize(parent, 280, 180));
+  ui.update();
+  assert(near(ui.container(inner)->outer.w, 180));
+  assert(near(ui.container(inner)->outer.h, 80));
+  assert(near(ui.container(outer)->outer.w, 80));
+  assert(near(ui.container(outer)->outer.h, 60));
+  assert(near(ui.container(grandchild)->outer.w, 30));
+  assert(ui.setFollowParentResize(inner, false));
+  assert(ui.setContainerSize(parent, 300, 200));
+  ui.update();
+  assert(near(ui.container(inner)->outer.w, 180));
+  assert(near(ui.container(outer)->outer.w, 100));
+  assert(ui.setFollowParentResize(inner, true));
+  assert(ui.setContainerSize(parent, 330, 210));
+  ui.update();
+  assert(near(ui.container(inner)->outer.w, 210));
+  assert(ui.setContainerSize(parent, 350, 230));
+  ui.update();
+  assert(near(ui.container(inner)->outer.w, 230));
+  assert(near(ui.container(inner)->outer.h, 110));
+  auto viewportChild = ui.createContainer(100, 80);
+  assert(ui.addInnerContainer(root, viewportChild, {0, 0, 100, 80}));
+  assert(ui.setFollowParentResize(viewportChild, true));
+  ui.setViewport(620, 430);
+  ui.update();
+  assert(near(ui.container(viewportChild)->outer.w, 120));
+  assert(near(ui.container(viewportChild)->outer.h, 110));
+  assert(!ui.setFollowParentResize({}, true));
 }
 static void wheelAndClipTests() {
   UIContext ui;
@@ -954,6 +1033,7 @@ int main() {
   poolTests();
   hierarchyAndLayout();
   alignmentAndResizeTests();
+  followParentResizeTests();
   scrollAndCommands();
   scrollbarCommands();
   wheelAndClipTests();

@@ -154,7 +154,12 @@ struct Container {
   float width = 0, height = 0, minWidth = 0, minHeight = 0, maxWidth = 0,
         maxHeight = 0;
   bool resizable = false, m_draggable = false, scrollable = false,
-       hitBackground = false;
+       hitBackground = false, followParentResize = false;
+  // Inner children use the parent's content size; outer children use its
+  // outer size. The baseline is captured when attached or explicitly sized.
+  bool followParentBaseValid = false;
+  float followBaseParentWidth = 0, followBaseParentHeight = 0;
+  float followBaseWidth = 0, followBaseHeight = 0;
   // Local to outer. A zero width spans the remaining container width.
   // A zero height uses the top margin, or 32 logical pixels if it has none.
   Rect dragRegion{};
@@ -340,6 +345,7 @@ public:
   bool setContainerSize(ContainerId, float width, float height);
   bool setScrollable(ContainerId, bool);
   bool setResizable(ContainerId, bool);
+  bool setFollowParentResize(ContainerId, bool);
   bool setDraggable(ContainerId, bool);
   bool setDragRegion(ContainerId, Rect localRegion);
   bool setSizeLimits(ContainerId, float minWidth, float minHeight,
@@ -400,6 +406,7 @@ private:
   uint32_t actionFor(ComponentRef) const;
   ElementId attached(ComponentRef) const;
   void setAttached(ComponentRef, ElementId);
+  void captureFollowParentBaseline(ContainerId);
   void destroyComponent(ComponentRef);
   void layoutContainer(ContainerId, Rect, Rect, int depth);
   void emitContainer(ContainerId, Rect, int depth);

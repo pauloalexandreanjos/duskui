@@ -588,6 +588,8 @@ struct Builder {
     }
     ui.setScrollable(id, optionalBool(object, "scrollable", false, where));
     ui.setResizable(id, optionalBool(object, "resizable", false, where));
+    ui.setFollowParentResize(
+        id, optionalBool(object, "follow_parent_resize", false, where));
     ui.setDraggable(id, optionalBool(object, "draggable", false, where));
     ui.setHitBackground(id, optionalBool(object, "hit_background", false, where));
     if (auto *value = member(object, "drag_region")) {
@@ -615,7 +617,7 @@ struct Builder {
       auto &node = asObject(items[i], location);
       checkKeys(node, {"id", "type", "placement", "layer", "scenarios",
                        "style", "margins", "scrollable", "resizable",
-                       "draggable", "hit_background", "drag_region",
+                       "draggable", "follow_parent_resize", "hit_background", "drag_region",
                        "size_limits", "children", "text", "action",
                        "enabled", "color", "placeholder", "items",
                        "visible_lines", "sprite", "font"}, location);
@@ -631,7 +633,7 @@ struct Builder {
           fail(location, "containers do not use fonts");
         optionalUint(node, "action", 0, location);
         for (const auto &key : {"scrollable", "resizable", "draggable",
-                                "hit_background"})
+                                "follow_parent_resize", "hit_background"})
           optionalBool(node, key, false, location);
         if (auto *m = member(node, "margins")) {
           for (float number : fourNumbers(*m, location + ".margins"))
@@ -651,6 +653,8 @@ struct Builder {
       } else {
         if (member(node, "children"))
           fail(location, "only containers may have children");
+        if (member(node, "follow_parent_resize"))
+          fail(location, "only containers may follow parent resize");
         if (type == "button") {
           asString(required(node, "text", location), location + ".text");
           optionalUint(node, "action", 0, location);

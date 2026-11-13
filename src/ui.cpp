@@ -372,8 +372,30 @@ Result<ElementId> UIContext::add(ContainerId parent, ComponentRef child,
   else
     c->outerElements[c->outerCount++] = id;
   setAttached(child, id);
+  if (child.type == ComponentType::Container)
+    captureFollowParentBaseline({child.index, child.generation});
   markLayout();
   return {id, Error::None};
+}
+void UIContext::captureFollowParentBaseline(ContainerId id) {
+  auto *child = containers_.tryGet(id);
+  if (!child || !child->followParentResize || !child->placement.valid())
+    return;
+  auto *placement = elements_.tryGet(child->placement);
+  auto *parent = placement ? containers_.tryGet(placement->parent) : nullptr;
+  if (!parent)
+    return;
+  float width = parent->owner.valid() ? viewportW_ : parent->width;
+  float height = parent->owner.valid() ? viewportH_ : parent->height;
+  if (placement->layer == Layer::Inner) {
+    width = std::max(0.f, width - parent->margins.left - parent->margins.right);
+    height = std::max(0.f, height - parent->margins.top - parent->margins.bottom);
+  }
+  child->followBaseParentWidth = width;
+  child->followBaseParentHeight = height;
+  child->followBaseWidth = placement->placement.width;
+  child->followBaseHeight = placement->placement.height;
+  child->followParentBaseValid = true;
 }
 void UIContext::clearInteraction(ElementId id) {
   if (auto *combo = combos_.tryGet(openCombo_);
@@ -501,6 +523,7 @@ bool UIContext::setContainerSize(ContainerId id, float w, float h) {
     return false;
   c->width = bounded(w, c->minWidth, c->maxWidth);
   c->height = bounded(h, c->minHeight, c->maxHeight);
+  c->followParentBaseValid = false;
   if (c->placement.valid()) {
     auto *e = elements_.tryGet(c->placement);
     if (e) {
@@ -508,6 +531,7 @@ bool UIContext::setContainerSize(ContainerId id, float w, float h) {
       e->placement.height = c->height;
     }
   }
+  captureFollowParentBaseline(id);
   markLayout();
   return true;
 }
@@ -532,6 +556,19 @@ bool UIContext::setResizable(ContainerId id, bool b) {
     }
     setResizeCursor(std::nullopt);
   }
+  return true;
+}
+bool UIContext::setFollowParentResize(ContainerId id, bool enabled) {
+  auto *c = containers_.tryGet(id);
+  if (!c)
+    return false;
+  if (c->followParentResize == enabled)
+    return true;
+  c->followParentResize = enabled;
+  c->followParentBaseValid = false;
+  if (enabled)
+    captureFollowParentBaseline(id);
+  markLayout();
   return true;
 }
 bool UIContext::setDraggable(ContainerId id, bool b) {
@@ -604,6 +641,8 @@ bool UIContext::setPlacement(ElementId id, Placement p) {
     auto *c = containers_.tryGet({e->component.index, e->component.generation});
     c->width = p.width;
     c->height = p.height;
+    c->followParentBaseValid = false;
+    captureFollowParentBaseline({e->component.index, e->component.generation});
   }
   markLayout();
   return true;
@@ -761,6 +800,40 @@ void UIContext::layoutContainer(ContainerId id, Rect outer, Rect inherited,
   c->outer = outer;
   c->content = contentRect(outer, c->margins);
   c->clip = intersect(inherited, outer);
+  auto resizeFollowers = [&](Layer layer) {
+    const Rect base = layer == Layer::Inner ? c->content : c->outer;
+    const uint16_t count = layer == Layer::Inner ? c->innerCount : c->outerCount;
+    for (size_t i = 0; i < count; ++i) {
+      const ElementId eid = layer == Layer::Inner ? c->innerElements[i]
+                                                  : c->outerElements[i];
+      auto *e = elements_.tryGet(eid);
+      if (!e || e->component.type != ComponentType::Container)
+        continue;
+      auto *child = containers_.tryGet(
+          {e->component.index, e->component.generation});
+      if (!child || !child->followParentResize)
+        continue;
+      if (!child->followParentBaseValid) {
+        child->followBaseParentWidth = base.w;
+        child->followBaseParentHeight = base.h;
+        child->followBaseWidth = e->placement.width;
+        child->followBaseHeight = e->placement.height;
+        child->followParentBaseValid = true;
+      }
+      const float width = bounded(
+          std::max(0.f, child->followBaseWidth + base.w -
+                            child->followBaseParentWidth),
+          child->minWidth, child->maxWidth);
+      const float height = bounded(
+          std::max(0.f, child->followBaseHeight + base.h -
+                            child->followBaseParentHeight),
+          child->minHeight, child->maxHeight);
+      e->placement.width = child->width = width;
+      e->placement.height = child->height = height;
+    }
+  };
+  resizeFollowers(Layer::Inner);
+  resizeFollowers(Layer::Outer);
   if (measureDirty_) {
     float minX = 0, minY = 0, maxX = c->content.w, maxY = c->content.h;
     // Content extents are measured before scroll. Empty content stays at zero.
