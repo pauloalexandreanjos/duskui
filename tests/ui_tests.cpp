@@ -1,6 +1,6 @@
+#include "../src/demo/views.hpp"
 #include <duskui/ui.hpp>
 #include <duskui/ui_json.hpp>
-#include "../src/demo/views.hpp"
 #undef NDEBUG
 #include <cassert>
 #include <cmath>
@@ -24,15 +24,23 @@ static void jsonLoadingTests() {
     return loaded;
   };
   auto valid = load(R"({"styles":{
-    "panel":{"background":{"type":"solid","color":[0.2,0.3,0.4,1]}},
-    "button":{"hover":[0.3,0.4,0.5,1]}}})");
+    "container":{"panel":{"type":"solid","color":[0.2,0.3,0.4,1]}},
+    "button":{"button":{"type":"solid","color":[0.2,0.3,0.4,1],
+      "states":{"hover":[0.3,0.4,0.5,1]}}}}})");
   assert(valid && valid.document.styles.size() == 2);
+  assert(valid.document.styles.at("button").contains("button"));
   assert(load("{}"));
   assert(!load("{ invalid"));
   assert(!load(R"({"views":[]})"));
   assert(!load(R"({"initial_view":"menu"})"));
-  assert(!load(R"({"styles":{"bad":{"font":"missing"}}})"));
-  assert(!load(R"({"styles":{"bad":{"normal":[1,2,3,4]}}})"));
+  assert(!load(R"({"styles":{"button":{"bad":{"type":"solid",
+    "color":[0,0,0,1],"font":"missing"}}}})"));
+  assert(!load(R"({"styles":{"button":{"bad":{"type":"solid",
+    "color":[1,2,3,4]}}}})"));
+  assert(!load(R"({"styles":{"button":{"bad":{"type":"nine_slice",
+    "slice":[1,1,1,1],"dest":[1,1,1,1]}}}})"));
+  assert(!load(R"({"styles":{"scrollbar":{"bad":{"type":"sprite",
+    "sprite":"missing"}}}})"));
   assert(!load(R"({"fonts":{"f":{"path":"font.ttf","fontsize":0}}})"));
   assert(!load(R"({"sprites":{"image":{"definition":"missing.json",
     "animation":"idle"}}})"));
@@ -47,16 +55,19 @@ static void demoJsonLoadingTest() {
     return; // An SDL GPU backend is not available on every test host.
   {
     UIContext ui;
-    auto loaded = loadUIJson(
-        ui, root / "assets/ui/demo.json",
-        {.renderer = &gpu.renderer(),
-         .spriteDirectory = DUSKUI_TEST_SPRITE_ROOT});
+    auto loaded = loadUIJson(ui, root / "assets/ui/demo.json",
+                             {.renderer = &gpu.renderer(),
+                              .spriteDirectory = DUSKUI_TEST_SPRITE_ROOT});
     assert(loaded && loaded.document.resources.size() == 2);
     assert(loaded.document.fonts.size() == 2);
     assert(loaded.document.defaultFont == loaded.document.fonts.at("myfont22"));
     assert(loaded.document.glyphFont == loaded.document.fonts.at("myfont18"));
-    assert(ui.style(loaded.document.styles.at("button"))->font ==
+    assert(ui.style(loaded.document.styles.at("button").at("button"))->font ==
            loaded.document.fonts.at("myfont22"));
+    assert(ui.style(loaded.document.styles.at("window").at("window"))
+               ->backgroundType == BackgroundType::NineSlice);
+    assert(ui.style(loaded.document.styles.at("scrollbar").at("spriteThumb"))
+               ->backgroundType == BackgroundType::Texture);
     auto views = demo::buildViews(ui, loaded.document, 0);
     assert(ui.activeView() == views.views.at("menu"));
     assert(ui.label(views.labels.at("button_status"))->font ==
@@ -71,40 +82,99 @@ static void demoJsonLoadingTest() {
     ui.prepareStaticText(gpu.renderer(), window, loaded.document.defaultFont);
     assert(ui.label(small)->rasterizedText != INVALID_TEXT);
     assert(ui.label(large)->rasterizedText != INVALID_TEXT);
-    assert(gpu.renderer().texts().accessText(ui.label(small)->rasterizedText)
-               .getHeight() <
-           gpu.renderer().texts().accessText(ui.label(large)->rasterizedText)
-               .getHeight());
+    assert(gpu.renderer()
+               .texts()
+               .accessText(ui.label(small)->rasterizedText)
+               .getHeight() < gpu.renderer()
+                                  .texts()
+                                  .accessText(ui.label(large)->rasterizedText)
+                                  .getHeight());
     assert(views.views.size() == 2);
     assert(views.elements.contains("basic_window"));
     assert(ui.container(views.containers.at("components_nested_panel"))
                ->followParentResize);
-    assert(ui.setContainerSize(views.containers.at("components_window"),
-                               750, 550));
+    assert(ui.setContainerSize(views.containers.at("components_window"), 750,
+                               550));
     assert(ui.changeView(views.views.at("game")));
     ui.update();
-    assert(near(ui.container(views.containers.at("components_nested_panel"))
-                    ->outer.w, 670));
+    assert(near(
+        ui.container(views.containers.at("components_nested_panel"))->outer.w,
+        670));
     assert(!views.elements.contains("inventory_window"));
-    assert(!ui.element(views.elements.at("basic_window"))
-                ->placement.visible);
+    assert(!ui.element(views.elements.at("basic_window"))->placement.visible);
     assert(ui.button(views.buttons.at("open_example"))->actionId == 11);
-    assert(ui.element(views.elements.at("gameplay_image"))
-               ->component.type == ComponentType::Image);
+    assert(ui.element(views.elements.at("gameplay_image"))->component.type ==
+           ComponentType::Image);
     assert(ui.image(views.images.at("gameplay_image")));
+    assert(ui.setScrollbarStyles(
+        views.containers.at("scroll_window"),
+        loaded.document.styles.at("scrollbar").at("track"),
+        loaded.document.styles.at("scrollbar").at("spriteThumb")));
+    assert(ui.setVisible(views.elements.at("scroll_window"), true));
+    ui.buildRenderCommands();
+    bool spriteThumb = false;
+    for (const auto &command : ui.commands())
+      spriteThumb |= command.type == CommandType::DrawSprite &&
+                     command.resource == loaded.document.resources.at("skin") &&
+                     command.rect.w <= 5;
+    assert(spriteThumb);
     for (int scenario = 1; scenario <= 4; ++scenario) {
       auto mounted = demo::buildViews(ui, loaded.document, scenario);
       assert(ui.activeView() == mounted.views.at("menu"));
-      assert(mounted.elements.contains(scenario == 1 ? "inventory_window" :
-                                             scenario == 2 ? "hud_panel_0" :
-                                             scenario == 3 ? "alignment_gallery" :
-                                                             "main_input"));
+      assert(mounted.elements.contains(scenario == 1   ? "inventory_window"
+                                       : scenario == 2 ? "hud_panel_0"
+                                       : scenario == 3 ? "alignment_gallery"
+                                                       : "main_input"));
       ui.update();
     }
+    auto styleView = ui.createView("Style paints");
+    auto styleRoot = ui.rootContainer(styleView);
+    auto spriteButton = ui.createButton("Sprite");
+    assert(ui.setButtonStyle(
+        spriteButton, loaded.document.styles.at("button").at("spriteButton")));
+    assert(
+        ui.addButton(styleRoot, spriteButton, Layer::Inner, {10, 10, 120, 40}));
+    auto badge = ui.createLabel("Badge");
+    assert(ui.setLabelStyle(badge,
+                            loaded.document.styles.at("label").at("badge")));
+    assert(near(ui.label(badge)->color.red(), .9f));
+    assert(ui.addLabel(styleRoot, badge, Layer::Inner, {10, 60, 120, 40}));
+    auto spriteInput = ui.createInput("Type");
+    assert(ui.setInputStyle(
+        spriteInput, loaded.document.styles.at("input").at("spriteControl")));
+    assert(
+        ui.addInput(styleRoot, spriteInput, Layer::Inner, {10, 110, 120, 40}));
+    auto nineCombo = ui.createCombo({"One", "Two"});
+    assert(ui.setComboStyle(
+        nineCombo, loaded.document.styles.at("combo").at("nineControl")));
+    assert(ui.addCombo(styleRoot, nineCombo, Layer::Inner, {10, 160, 120, 40}));
+    auto framedImage = ui.createImage(loaded.document.resources.at("gameplay"));
+    assert(ui.setImageStyle(framedImage,
+                            loaded.document.styles.at("image").at("framed")));
+    assert(
+        ui.addImage(styleRoot, framedImage, Layer::Inner, {10, 210, 120, 40}));
+    assert(ui.changeView(styleView));
+    ui.buildRenderCommands();
+    bool buttonSprite = false, labelSolid = false, inputSprite = false;
+    bool comboNine = false, imageNine = false;
+    for (const auto &command : ui.commands()) {
+      buttonSprite |=
+          command.type == CommandType::DrawSprite && near(command.rect.y, 10);
+      labelSolid |= command.type == CommandType::DrawRect &&
+                    near(command.rect.y, 60) && near(command.color.red(), .1f);
+      inputSprite |=
+          command.type == CommandType::DrawSprite && near(command.rect.y, 110);
+      comboNine |= command.type == CommandType::DrawNineSlice &&
+                   near(command.rect.y, 160);
+      imageNine |= command.type == CommandType::DrawNineSlice &&
+                   near(command.rect.y, 210);
+    }
+    assert(buttonSprite && labelSolid && inputSprite && comboNine && imageNine);
   }
   {
-    auto path = std::filesystem::temp_directory_path() /
-                ("duskui-font-error-" + std::to_string(SDL_GetTicksNS()) + ".json");
+    auto path =
+        std::filesystem::temp_directory_path() /
+        ("duskui-font-error-" + std::to_string(SDL_GetTicksNS()) + ".json");
     std::ofstream out(path);
     out << R"({"fonts":{"missing":{"path":"missing-font.ttf","fontsize":18}}})";
     out.close();
@@ -242,8 +312,8 @@ static void scrollbarCommands() {
   auto panel = ui.createContainer(100, 100);
   assert(ui.addInnerContainer(root, panel, {10, 10, 100, 100}));
   assert(ui.setScrollable(panel, true));
-  auto farLabel = ui.addLabel(panel, ui.createLabel("far"), Layer::Inner,
-                              {0, 180, 40, 20});
+  auto farLabel =
+      ui.addLabel(panel, ui.createLabel("far"), Layer::Inner, {0, 180, 40, 20});
   assert(farLabel);
 
   auto scrollbar = [&]() {
@@ -644,9 +714,9 @@ static void inputTests() {
     if (command.type != CommandType::DrawText || !command.editable)
       continue;
     const Rect fieldRect = ui.element(field.value)->rect;
-    caretWithinField = command.rect.y + 3 >= fieldRect.y &&
-                       command.rect.y + command.rect.h - 3 <=
-                           fieldRect.y + fieldRect.h;
+    caretWithinField =
+        command.rect.y + 3 >= fieldRect.y &&
+        command.rect.y + command.rect.h - 3 <= fieldRect.y + fieldRect.h;
   }
   assert(caretWithinField);
   SDL_Event text{};

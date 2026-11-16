@@ -233,6 +233,15 @@ bool UIContext::setStyle(StyleId id, Style s) {
   if (!p)
     return false;
   *p = std::move(s);
+  for (size_t i = 0; i < labels_.slots(); ++i) {
+    auto *label = labels_.tryGet(labels_.handleAt(i));
+    if (!label || label->style != id)
+      continue;
+    label->color = p->text;
+    if (p->font != INVALID_FONT)
+      label->font = p->font;
+    label->rasterizedText = INVALID_TEXT;
+  }
   staticTextPending_ = true;
   dirty_ |= Visual;
   return true;
@@ -389,7 +398,8 @@ void UIContext::captureFollowParentBaseline(ContainerId id) {
   float height = parent->owner.valid() ? viewportH_ : parent->height;
   if (placement->layer == Layer::Inner) {
     width = std::max(0.f, width - parent->margins.left - parent->margins.right);
-    height = std::max(0.f, height - parent->margins.top - parent->margins.bottom);
+    height =
+        std::max(0.f, height - parent->margins.top - parent->margins.bottom);
   }
   child->followBaseParentWidth = width;
   child->followBaseParentHeight = height;
@@ -398,8 +408,7 @@ void UIContext::captureFollowParentBaseline(ContainerId id) {
   child->followParentBaseValid = true;
 }
 void UIContext::clearInteraction(ElementId id) {
-  if (auto *combo = combos_.tryGet(openCombo_);
-      combo && combo->placement == id)
+  if (auto *combo = combos_.tryGet(openCombo_); combo && combo->placement == id)
     closeCombo();
   if (hovered_ == id)
     hovered_ = {};
@@ -707,11 +716,46 @@ bool UIContext::setContainerStyle(ContainerId id, StyleId s) {
   dirty_ |= Visual;
   return true;
 }
+bool UIContext::setScrollbarStyles(ContainerId id, StyleId track,
+                                   StyleId thumb) {
+  auto *container = containers_.tryGet(id);
+  if (!container || !styles_.contains(track) || !styles_.contains(thumb))
+    return false;
+  container->scrollbarTrackStyle = track;
+  container->scrollbarThumbStyle = thumb;
+  dirty_ |= Visual;
+  return true;
+}
+bool UIContext::setLabelStyle(LabelId id, StyleId s) {
+  auto *label = labels_.tryGet(id);
+  auto *selected = styles_.tryGet(s);
+  if (!label || !selected)
+    return false;
+  label->style = s;
+  label->color = selected->text;
+  if (selected->font != INVALID_FONT)
+    label->font = selected->font;
+  label->rasterizedText = INVALID_TEXT;
+  staticTextPending_ = true;
+  dirty_ |= Visual;
+  return true;
+}
+bool UIContext::setImageStyle(ImageId id, StyleId s) {
+  auto *image = images_.tryGet(id);
+  if (!image || !styles_.contains(s))
+    return false;
+  image->style = s;
+  dirty_ |= Visual;
+  return true;
+}
 bool UIContext::setInputStyle(InputId id, StyleId s) {
   auto *p = inputs_.tryGet(id);
-  if (!p || !styles_.contains(s))
+  auto *selected = styles_.tryGet(s);
+  if (!p || !selected)
     return false;
   p->style = s;
+  if (selected->font != INVALID_FONT)
+    p->font = selected->font;
   dirty_ |= Visual;
   return true;
 }
@@ -728,6 +772,16 @@ bool UIContext::setComboStyle(ComboId id, StyleId s) {
     return false;
   p->style = s;
   staticTextPending_ = true;
+  dirty_ |= Visual;
+  return true;
+}
+bool UIContext::setComboScrollbarStyles(ComboId id, StyleId track,
+                                        StyleId thumb) {
+  auto *combo = combos_.tryGet(id);
+  if (!combo || !styles_.contains(track) || !styles_.contains(thumb))
+    return false;
+  combo->scrollbarTrackStyle = track;
+  combo->scrollbarThumbStyle = thumb;
   dirty_ |= Visual;
   return true;
 }
@@ -802,15 +856,16 @@ void UIContext::layoutContainer(ContainerId id, Rect outer, Rect inherited,
   c->clip = intersect(inherited, outer);
   auto resizeFollowers = [&](Layer layer) {
     const Rect base = layer == Layer::Inner ? c->content : c->outer;
-    const uint16_t count = layer == Layer::Inner ? c->innerCount : c->outerCount;
+    const uint16_t count =
+        layer == Layer::Inner ? c->innerCount : c->outerCount;
     for (size_t i = 0; i < count; ++i) {
-      const ElementId eid = layer == Layer::Inner ? c->innerElements[i]
-                                                  : c->outerElements[i];
+      const ElementId eid =
+          layer == Layer::Inner ? c->innerElements[i] : c->outerElements[i];
       auto *e = elements_.tryGet(eid);
       if (!e || e->component.type != ComponentType::Container)
         continue;
-      auto *child = containers_.tryGet(
-          {e->component.index, e->component.generation});
+      auto *child =
+          containers_.tryGet({e->component.index, e->component.generation});
       if (!child || !child->followParentResize)
         continue;
       if (!child->followParentBaseValid) {
@@ -820,14 +875,14 @@ void UIContext::layoutContainer(ContainerId id, Rect outer, Rect inherited,
         child->followBaseHeight = e->placement.height;
         child->followParentBaseValid = true;
       }
-      const float width = bounded(
-          std::max(0.f, child->followBaseWidth + base.w -
-                            child->followBaseParentWidth),
-          child->minWidth, child->maxWidth);
-      const float height = bounded(
-          std::max(0.f, child->followBaseHeight + base.h -
-                            child->followBaseParentHeight),
-          child->minHeight, child->maxHeight);
+      const float width =
+          bounded(std::max(0.f, child->followBaseWidth + base.w -
+                                    child->followBaseParentWidth),
+                  child->minWidth, child->maxWidth);
+      const float height =
+          bounded(std::max(0.f, child->followBaseHeight + base.h -
+                                    child->followBaseParentHeight),
+                  child->minHeight, child->maxHeight);
       e->placement.width = child->width = width;
       e->placement.height = child->height = height;
     }
@@ -940,8 +995,8 @@ void UIContext::prepareStaticText(Renderer &renderer, Window &window,
     const FontId selected = label->font != INVALID_FONT ? label->font : font;
     if (selected == INVALID_FONT)
       continue;
-    label->rasterizedText = renderer.texts().createText(
-        window, label->text, label->color, selected);
+    label->rasterizedText = renderer.texts().createText(window, label->text,
+                                                        label->color, selected);
     if (label->rasterizedText != INVALID_TEXT)
       dirty_ |= Visual;
   }
@@ -951,10 +1006,9 @@ void UIContext::prepareStaticText(Renderer &renderer, Window &window,
       continue;
     auto *style = styles_.tryGet(button->style);
     Color color = style ? style->text : Color::white();
-    const FontId selected = button->font != INVALID_FONT
-                                ? button->font
-                                : style && style->font != INVALID_FONT
-                                      ? style->font : font;
+    const FontId selected = button->font != INVALID_FONT ? button->font
+                            : style && style->font != INVALID_FONT ? style->font
+                                                                   : font;
     if (selected == INVALID_FONT)
       continue;
     if (button->rasterizedText != INVALID_TEXT &&
@@ -974,10 +1028,9 @@ void UIContext::prepareStaticText(Renderer &renderer, Window &window,
       continue;
     auto *style = styles_.tryGet(combo->style);
     Color color = style ? style->text : Color::white();
-    const FontId selected = combo->font != INVALID_FONT
-                                ? combo->font
-                                : style && style->font != INVALID_FONT
-                                      ? style->font : font;
+    const FontId selected = combo->font != INVALID_FONT            ? combo->font
+                            : style && style->font != INVALID_FONT ? style->font
+                                                                   : font;
     if (selected == INVALID_FONT)
       continue;
     if (combo->rasterizedItems.size() == combo->items.size() &&
@@ -989,9 +1042,8 @@ void UIContext::prepareStaticText(Renderer &renderer, Window &window,
     combo->rasterizedFont = selected;
     for (size_t j = 0; j < combo->items.size(); ++j) {
       if (!combo->items[j].empty())
-        combo->rasterizedItems[j] =
-            renderer.texts().createText(window, combo->items[j], color,
-                                        selected);
+        combo->rasterizedItems[j] = renderer.texts().createText(
+            window, combo->items[j], color, selected);
     }
     dirty_ |= Visual;
   }
@@ -1030,7 +1082,8 @@ void UIContext::showCombo(ComboId id) {
   combo->open = true;
   combo->highlighted = std::min(combo->selected, combo->items.size() - 1);
   size_t rows = comboVisibleRows(id);
-  combo->firstVisible = std::min(combo->highlighted, combo->items.size() - rows);
+  combo->firstVisible =
+      std::min(combo->highlighted, combo->items.size() - rows);
   dirty_ |= Visual;
 }
 size_t UIContext::comboVisibleRows(ComboId id) const {
@@ -1052,8 +1105,8 @@ Rect UIContext::comboPopupRect(ComboId id) const {
   size_t rows = comboVisibleRows(id);
   if (!combo || !combo->open || rows == 0)
     return {};
-  return {element->rect.x, element->rect.y + element->rect.h,
-          element->rect.w, element->rect.h * float(rows)};
+  return {element->rect.x, element->rect.y + element->rect.h, element->rect.w,
+          element->rect.h * float(rows)};
 }
 std::optional<size_t> UIContext::comboOptionAt(float x, float y) const {
   Rect popup = comboPopupRect(openCombo_);
@@ -1066,7 +1119,22 @@ std::optional<size_t> UIContext::comboOptionAt(float x, float y) const {
   size_t row = size_t((y - popup.y) / element->rect.h);
   size_t option = first + row;
   return option < combo->items.size() ? std::optional<size_t>(option)
-                                       : std::nullopt;
+                                      : std::nullopt;
+}
+static Command backgroundCommand(const Style *style, Rect rect,
+                                 Color fallback) {
+  Command command;
+  command.type = CommandType::DrawRect;
+  command.rect = rect;
+  command.color = style && style->noBackground ? Color(0, 0, 0, 0) : fallback;
+  if (style && style->backgroundType == BackgroundType::Texture) {
+    command.type = CommandType::DrawSprite;
+    command.resource = style->resource;
+  } else if (style && style->backgroundType == BackgroundType::NineSlice) {
+    command.type = CommandType::DrawNineSlice;
+    command.nineSlice = style->nineSlice;
+  }
+  return command;
 }
 void UIContext::emitComboPopup() {
   auto *combo = combos_.tryGet(openCombo_);
@@ -1087,18 +1155,16 @@ void UIContext::emitComboPopup() {
     size_t option = first + row;
     Rect r{popup.x + 1, popup.y + float(row) * element->rect.h + 1,
            std::max(0.f, popup.w - 2), std::max(0.f, element->rect.h - 1)};
-    Command background;
-    background.type = CommandType::DrawRect;
-    background.rect = r;
+    Color backgroundColor = Color(.22f, .22f, .27f, 1);
     if (pressedOption_ == option)
-      background.color = style ? style->pressed : Color(.12f, .30f, .48f, 1);
+      backgroundColor = style ? style->pressed : Color(.12f, .30f, .48f, 1);
     else if (hoveredOption_ == option || combo->highlighted == option)
-      background.color = style ? style->hover : Color(.29f, .29f, .35f, 1);
+      backgroundColor = style ? style->hover : Color(.29f, .29f, .35f, 1);
     else if (combo->selected == option)
-      background.color = style ? style->focused : Color(.25f, .30f, .40f, 1);
+      backgroundColor = style ? style->focused : Color(.25f, .30f, .40f, 1);
     else
-      background.color = style ? style->normal : Color(.22f, .22f, .27f, 1);
-    commands_.push_back(background);
+      backgroundColor = style ? style->normal : Color(.22f, .22f, .27f, 1);
+    commands_.push_back(backgroundCommand(style, r, backgroundColor));
     if (combo->items[option].empty())
       continue;
     Command text;
@@ -1110,25 +1176,24 @@ void UIContext::emitComboPopup() {
     if (option < combo->rasterizedItems.size())
       text.textTexture = combo->rasterizedItems[option];
     float insetY = std::max(0.f, (r.h - 20) * .5f);
-    text.rect = {r.x + 5, r.y + insetY, std::max(0.f, r.w - 10),
-                 r.h - insetY};
+    text.rect = {r.x + 5, r.y + insetY, std::max(0.f, r.w - 10), r.h - insetY};
     text.color = style ? style->text : Color::white();
     commands_.push_back(std::move(text));
   }
   if (combo->items.size() > rows) {
     Rect track{popup.x + popup.w - 5, popup.y + 2, 3,
                std::max(0.f, popup.h - 4)};
-    Command bar;
-    bar.type = CommandType::DrawRect;
-    bar.rect = track;
-    bar.color = Color(.08f, .09f, .12f, 1);
-    commands_.push_back(bar);
-    bar.rect.h = std::min(track.h, std::max(10.f, track.h * float(rows) /
-                                                        combo->items.size()));
-    bar.rect.y = track.y + (track.h - bar.rect.h) * float(first) /
-                               float(combo->items.size() - rows);
-    bar.color = Color(.55f, .60f, .68f, 1);
-    commands_.push_back(bar);
+    commands_.push_back(
+        backgroundCommand(styles_.tryGet(combo->scrollbarTrackStyle), track,
+                          Color(.08f, .09f, .12f, 1)));
+    Rect thumb = track;
+    thumb.h = std::min(
+        track.h, std::max(10.f, track.h * float(rows) / combo->items.size()));
+    thumb.y = track.y + (track.h - thumb.h) * float(first) /
+                            float(combo->items.size() - rows);
+    commands_.push_back(
+        backgroundCommand(styles_.tryGet(combo->scrollbarThumbStyle), thumb,
+                          Color(.55f, .60f, .68f, 1)));
   }
   pop(commands_);
 }
@@ -1180,6 +1245,10 @@ void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
         continue;
       if (ref.type == ComponentType::Label) {
         auto *l = labels_.tryGet({ref.index, ref.generation});
+        auto *labelStyle = l ? styles_.tryGet(l->style) : nullptr;
+        if (labelStyle && labelStyle->backgroundType != BackgroundType::None)
+          commands_.push_back(
+              backgroundCommand(labelStyle, r, labelStyle->backgroundColor));
         if (l && !l->text.empty()) {
           Command t;
           t.type = l->rasterizedText == INVALID_TEXT
@@ -1196,11 +1265,19 @@ void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
       if (ref.type == ComponentType::Image) {
         auto *image = images_.tryGet({ref.index, ref.generation});
         if (image) {
-          Command cmd;
-          cmd.type = CommandType::DrawSprite;
-          cmd.rect = r;
-          cmd.resource = image->resource;
-          commands_.push_back(std::move(cmd));
+          const auto *imageStyle = styles_.tryGet(image->style);
+          if (imageStyle && imageStyle->noBackground)
+            continue;
+          if (imageStyle)
+            commands_.push_back(
+                backgroundCommand(imageStyle, r, imageStyle->backgroundColor));
+          else {
+            Command cmd;
+            cmd.type = CommandType::DrawSprite;
+            cmd.rect = r;
+            cmd.resource = image->resource;
+            commands_.push_back(std::move(cmd));
+          }
         }
         continue;
       }
@@ -1236,28 +1313,18 @@ void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
         }
       }
       auto *s = styles_.tryGet(sid);
-      Command bg;
-      bg.type = CommandType::DrawRect;
-      bg.rect = r;
-      bg.color =
+      Color backgroundColor =
           s ? (e->placement.enabled && !disabledButton ? (pressed   ? s->pressed
                                                           : hovered ? s->hover
                                                           : focused ? s->focused
                                                                     : s->normal)
                                                        : s->disabled)
             : Color(0.22f, 0.22f, 0.27f, 1);
-      if (ref.type == ComponentType::Button) {
-        if (s && s->backgroundType == BackgroundType::Texture) {
-          bg.type = CommandType::DrawSprite;
-          bg.resource = s->resource;
-        } else if (s && s->backgroundType == BackgroundType::NineSlice) {
-          bg.type = CommandType::DrawNineSlice;
-          bg.nineSlice = s->nineSlice;
-        }
-        if (disabledButton) {
+      Command bg = backgroundCommand(s, r, backgroundColor);
+      if (disabledButton) {
+        if (!s || !s->noBackground)
           bg.color = grayscale(s ? s->normal : bg.color);
-          bg.grayscale = true;
-        }
+        bg.grayscale = true;
       }
       commands_.push_back(std::move(bg));
       if (!value.empty() || ref.type == ComponentType::Input) {
@@ -1267,10 +1334,9 @@ void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
         t.textTexture = rasterizedText;
         t.centered = ref.type == ComponentType::Button;
         float textInsetY = std::max(0.f, (r.h - 20) * .5f);
-        t.rect = t.centered
-                     ? r
-                     : Rect{r.x + 5, r.y + textInsetY,
-                            std::max(0.f, r.w - 10), r.h - textInsetY};
+        t.rect = t.centered ? r
+                            : Rect{r.x + 5, r.y + textInsetY,
+                                   std::max(0.f, r.w - 10), r.h - textInsetY};
         t.color = s ? s->text : Color::white();
         if (disabledButton)
           t.color = grayscale(t.color);
@@ -1308,17 +1374,15 @@ void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
     const float thumbHeight =
         std::min(track.h, std::max(minThumb, track.h * visibleFraction));
     const float progress = (c->scrollY - c->scrollMinY) / range;
-    Rect thumb{track.x, track.y + (track.h - thumbHeight) * progress,
-               track.w, thumbHeight};
+    Rect thumb{track.x, track.y + (track.h - thumbHeight) * progress, track.w,
+               thumbHeight};
     push(commands_, intersect(inherited, content));
-    Command bar;
-    bar.type = CommandType::DrawRect;
-    bar.rect = track;
-    bar.color = Color(.08f, .09f, .12f, 1);
-    commands_.push_back(bar);
-    bar.rect = thumb;
-    bar.color = Color(.55f, .60f, .68f, 1);
-    commands_.push_back(bar);
+    commands_.push_back(
+        backgroundCommand(styles_.tryGet(c->scrollbarTrackStyle), track,
+                          Color(.08f, .09f, .12f, 1)));
+    commands_.push_back(
+        backgroundCommand(styles_.tryGet(c->scrollbarThumbStyle), thumb,
+                          Color(.55f, .60f, .68f, 1)));
     pop(commands_);
   }
   emitChildren(Layer::Outer);
@@ -1342,7 +1406,7 @@ struct ResourceFrame {
   Rect source;
 };
 std::optional<ResourceFrame> resourceFrame(Renderer &renderer,
-                                            const Resource &resource) {
+                                           const Resource &resource) {
   if (resource.sprite != INVALID_SPRITE_ID) {
     try {
       const Sprite &sprite = renderer.sprites().access(resource.sprite);
@@ -1516,9 +1580,8 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
       renderer.drawTextGlyphs(frame, target, c.text, textX, textY,
                               scale(textClip), c.color);
       if (c.editable) {
-        float x =
-            c.rect.x * scaleX + (c.placeholder ? 0 : prefixWidth(c.cursor)) -
-            scrollX;
+        float x = c.rect.x * scaleX +
+                  (c.placeholder ? 0 : prefixWidth(c.cursor)) - scrollX;
         target.scissor(scale(textClip));
         renderer.drawRect(
             target,
@@ -1716,17 +1779,16 @@ std::optional<SDL_SystemCursor> UIContext::resizeCursorAt(float x, float y) {
 void UIContext::setFocus(ElementId id, SDL_Window *window) {
   if (focused_ == id)
     return;
-  if (auto *combo = combos_.tryGet(openCombo_);
-      combo && combo->placement != id)
+  if (auto *combo = combos_.tryGet(openCombo_); combo && combo->placement != id)
     closeCombo();
   if (auto *old = elements_.tryGet(focused_)) {
-    events_.push_back({UIEventType::FocusLost, old->component,
-                       actionFor(old->component)});
+    events_.push_back(
+        {UIEventType::FocusLost, old->component, actionFor(old->component)});
   }
   focused_ = id;
   if (auto *now = elements_.tryGet(id))
-    events_.push_back({UIEventType::FocusGained, now->component,
-                       actionFor(now->component)});
+    events_.push_back(
+        {UIEventType::FocusGained, now->component, actionFor(now->component)});
   if (window) {
     auto *e = elements_.tryGet(id);
     if (e && e->component.type == ComponentType::Input)
@@ -1897,9 +1959,8 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
       combo->firstVisible = std::min(combo->firstVisible, maxFirst);
       size_t steps = std::max(size_t(1), size_t(std::abs(ev.wheel.y)));
       if (ev.wheel.y > 0)
-        combo->firstVisible = steps > combo->firstVisible
-                                  ? 0
-                                  : combo->firstVisible - steps;
+        combo->firstVisible =
+            steps > combo->firstVisible ? 0 : combo->firstVisible - steps;
       else
         combo->firstVisible = std::min(maxFirst, combo->firstVisible + steps);
       hoveredOption_ = comboOptionAt(lastMouseX_, lastMouseY_);
@@ -2241,9 +2302,8 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
         if (openCombo_ != id)
           showCombo(id);
         else if (ev.key.key == SDLK_UP)
-          combo->highlighted = combo->highlighted == 0
-                                   ? 0
-                                   : combo->highlighted - 1;
+          combo->highlighted =
+              combo->highlighted == 0 ? 0 : combo->highlighted - 1;
         else
           combo->highlighted =
               std::min(combo->highlighted + 1, combo->items.size() - 1);
@@ -2312,14 +2372,14 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
       } else
         return false;
       if (changed)
-        events_.push_back({UIEventType::ValueChanged, e->component,
-                           in->actionId});
+        events_.push_back(
+            {UIEventType::ValueChanged, e->component, in->actionId});
       dirty_ |= Visual;
       return true;
     }
     if (ev.key.key == SDLK_ESCAPE) {
-      events_.push_back({UIEventType::CloseRequested, e->component,
-                         actionFor(e->component)});
+      events_.push_back(
+          {UIEventType::CloseRequested, e->component, actionFor(e->component)});
       return true;
     }
   }

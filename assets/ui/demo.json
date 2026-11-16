@@ -23,49 +23,83 @@
   },
   "styles": {
     "button": {
-      "normal": [
-        0.18,
-        0.23,
-        0.32,
-        1
-      ],
-      "hover": [
-        0.34,
-        0.5,
-        0.72,
-        1
-      ],
-      "pressed": [
-        0.12,
-        0.3,
-        0.48,
-        1
-      ],
-      "focused": [
-        0.25,
-        0.38,
-        0.55,
-        1
-      ],
-      "font": "myfont22"
-    },
-    "disabled_button": {
-      "normal": [
-        0.75,
-        0.22,
-        0.15,
-        1
-      ],
-      "text": [
-        0.9,
-        0.75,
-        0.2,
-        1
-      ],
-      "font": "myfont22"
+      "button": {
+        "type": "solid",
+        "color": [
+          0.18,
+          0.23,
+          0.32,
+          1
+        ],
+        "font": "myfont22",
+        "states": {
+          "hover": [
+            0.34,
+            0.5,
+            0.72,
+            1
+          ],
+          "pressed": [
+            0.12,
+            0.3,
+            0.48,
+            1
+          ],
+          "focused": [
+            0.25,
+            0.38,
+            0.55,
+            1
+          ]
+        }
+      },
+      "disabled_button": {
+        "type": "solid",
+        "color": [
+          0.75,
+          0.22,
+          0.15,
+          1
+        ],
+        "font": "myfont22",
+        "textColor": [
+          0.9,
+          0.75,
+          0.2,
+          1
+        ]
+      },
+      "spriteButton": {
+        "type": "sprite",
+        "sprite": "skin",
+        "font": "myfont22",
+        "textColor": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      "nineSlicedButton": {
+        "type": "nine_slice",
+        "sprite": "skin",
+        "slice": [
+          16,
+          16,
+          16,
+          16
+        ],
+        "dest": [
+          24,
+          24,
+          24,
+          24
+        ],
+        "font": "myfont22"
+      }
     },
     "window": {
-      "background": {
+      "window": {
         "type": "nine_slice",
         "sprite": "skin",
         "slice": [
@@ -82,8 +116,8 @@
         ]
       }
     },
-    "nested_panel": {
-      "background": {
+    "container": {
+      "nested_panel": {
         "type": "solid",
         "color": [
           0.12,
@@ -91,10 +125,8 @@
           0.24,
           1
         ]
-      }
-    },
-    "gallery_panel": {
-      "background": {
+      },
+      "gallery_panel": {
         "type": "solid",
         "color": [
           0.12,
@@ -102,10 +134,8 @@
           0.2,
           1
         ]
-      }
-    },
-    "inventory_item_0": {
-      "background": {
+      },
+      "inventory_item_0": {
         "type": "solid",
         "color": [
           0.12,
@@ -113,10 +143,8 @@
           0.22,
           1
         ]
-      }
-    },
-    "scroll_row_0": {
-      "background": {
+      },
+      "scroll_row_0": {
         "type": "solid",
         "color": [
           0.11,
@@ -124,10 +152,8 @@
           0.21,
           1
         ]
-      }
-    },
-    "hud_panel_0": {
-      "background": {
+      },
+      "hud_panel_0": {
         "type": "solid",
         "color": [
           0.12,
@@ -135,10 +161,8 @@
           0.22,
           1
         ]
-      }
-    },
-    "inventory_item_1": {
-      "background": {
+      },
+      "inventory_item_1": {
         "type": "solid",
         "color": [
           0.16,
@@ -146,10 +170,8 @@
           0.22,
           1
         ]
-      }
-    },
-    "scroll_row_1": {
-      "background": {
+      },
+      "scroll_row_1": {
         "type": "solid",
         "color": [
           0.11,
@@ -157,10 +179,8 @@
           0.21,
           1
         ]
-      }
-    },
-    "hud_panel_1": {
-      "background": {
+      },
+      "hud_panel_1": {
         "type": "solid",
         "color": [
           0.12,
@@ -168,10 +188,8 @@
           0.22,
           1
         ]
-      }
-    },
-    "inventory_item_2": {
-      "background": {
+      },
+      "inventory_item_2": {
         "type": "solid",
         "color": [
           0.2,
@@ -179,10 +197,8 @@
           0.22,
           1
         ]
-      }
-    },
-    "scroll_row_2": {
-      "background": {
+      },
+      "scroll_row_2": {
         "type": "solid",
         "color": [
           0.11,
@@ -190,10 +206,8 @@
           0.21,
           1
         ]
-      }
-    },
-    "hud_panel_2": {
-      "background": {
+      },
+      "hud_panel_2": {
         "type": "solid",
         "color": [
           0.12,
@@ -204,52 +218,196 @@
       }
     },
     "label": {
-      "text": [
-        1,
-        1,
-        1,
-        1
-      ],
-      "font": "myfont22"
+      "label": {
+        "type": "none",
+        "font": "myfont22",
+        "textColor": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      "badge": {
+        "type": "solid",
+        "color": [
+          0.1,
+          0.2,
+          0.3,
+          1
+        ],
+        "font": "myfont22",
+        "textColor": [
+          0.9,
+          0.8,
+          0.7,
+          1
+        ]
+      }
     },
-    "control": {
-      "normal": [
-        0.2,
-        0.2,
-        0.25,
-        1
-      ],
-      "hover": [
-        0.29,
-        0.29,
-        0.35,
-        1
-      ],
-      "pressed": [
-        0.12,
-        0.12,
-        0.16,
-        1
-      ],
-      "focused": [
-        0.25,
-        0.3,
-        0.4,
-        1
-      ],
-      "disabled": [
-        0.12,
-        0.12,
-        0.12,
-        1
-      ],
-      "text": [
-        1,
-        1,
-        1,
-        1
-      ],
-      "font": "myfont18"
+    "input": {
+      "control": {
+        "type": "solid",
+        "color": [
+          0.2,
+          0.2,
+          0.25,
+          1
+        ],
+        "font": "myfont18",
+        "textColor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "states": {
+          "hover": [
+            0.29,
+            0.29,
+            0.35,
+            1
+          ],
+          "pressed": [
+            0.12,
+            0.12,
+            0.16,
+            1
+          ],
+          "focused": [
+            0.25,
+            0.3,
+            0.4,
+            1
+          ],
+          "disabled": [
+            0.12,
+            0.12,
+            0.12,
+            1
+          ]
+        }
+      },
+      "spriteControl": {
+        "type": "sprite",
+        "sprite": "skin",
+        "font": "myfont18",
+        "textColor": [
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    "combo": {
+      "control": {
+        "type": "solid",
+        "color": [
+          0.2,
+          0.2,
+          0.25,
+          1
+        ],
+        "font": "myfont18",
+        "textColor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "states": {
+          "hover": [
+            0.29,
+            0.29,
+            0.35,
+            1
+          ],
+          "pressed": [
+            0.12,
+            0.12,
+            0.16,
+            1
+          ],
+          "focused": [
+            0.25,
+            0.3,
+            0.4,
+            1
+          ],
+          "disabled": [
+            0.12,
+            0.12,
+            0.12,
+            1
+          ]
+        }
+      },
+      "nineControl": {
+        "type": "nine_slice",
+        "sprite": "skin",
+        "slice": [
+          16,
+          16,
+          16,
+          16
+        ],
+        "dest": [
+          12,
+          12,
+          12,
+          12
+        ],
+        "font": "myfont18",
+        "textColor": [
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    "scrollbar": {
+      "track": {
+        "type": "solid",
+        "color": [
+          0.08,
+          0.09,
+          0.12,
+          1
+        ]
+      },
+      "thumb": {
+        "type": "solid",
+        "color": [
+          0.55,
+          0.6,
+          0.68,
+          1
+        ]
+      },
+      "spriteThumb": {
+        "type": "sprite",
+        "sprite": "skin"
+      }
+    },
+    "image": {
+      "framed": {
+        "type": "nine_slice",
+        "sprite": "skin",
+        "slice": [
+          16,
+          16,
+          16,
+          16
+        ],
+        "dest": [
+          24,
+          24,
+          24,
+          24
+        ]
+      }
     }
   }
 }

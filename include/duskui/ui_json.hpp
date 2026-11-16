@@ -17,7 +17,8 @@ struct JsonDocument {
   std::unordered_map<std::string, FontId> fonts;
   FontId defaultFont = INVALID_FONT;
   FontId glyphFont = INVALID_FONT;
-  std::unordered_map<std::string, StyleId> styles;
+  std::unordered_map<std::string, std::unordered_map<std::string, StyleId>>
+      styles;
   std::unordered_map<std::string, ResourceId> resources;
 };
 

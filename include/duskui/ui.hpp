@@ -164,6 +164,7 @@ struct Container {
   // A zero height uses the top margin, or 32 logical pixels if it has none.
   Rect dragRegion{};
   StyleId style{};
+  StyleId scrollbarTrackStyle{}, scrollbarThumbStyle{};
   LayoutMode layout = LayoutMode::Absolute;
   float scrollX = 0, scrollY = 0, scrollMinX = 0, scrollMaxX = 0,
         scrollMinY = 0, scrollMaxY = 0;
@@ -184,6 +185,7 @@ struct NineSlice {
 };
 struct Style {
   BackgroundType backgroundType = BackgroundType::None;
+  bool noBackground = false;
   FontId font = INVALID_FONT;
   Color backgroundColor = Color(0, 0, 0, 0);
   ResourceId resource{};
@@ -203,6 +205,7 @@ struct Resource {
 };
 struct Image {
   ResourceId resource{};
+  StyleId style{};
   ElementId placement{};
 };
 struct Button {
@@ -220,6 +223,7 @@ struct Label {
   std::string text;
   FontId font = INVALID_FONT;
   Color color = Color::white();
+  StyleId style{};
   ElementId placement{};
   TextId rasterizedText = INVALID_TEXT;
   bool dynamic = false;
@@ -242,6 +246,7 @@ struct Combo {
   size_t selected = 0, highlighted = 0, firstVisible = 0, visibleLines = 5;
   uint32_t actionId = 0;
   StyleId style{};
+  StyleId scrollbarTrackStyle{}, scrollbarThumbStyle{};
   ElementId placement{};
   Color rasterizedColor = Color::white();
   bool open = false;
@@ -360,9 +365,13 @@ public:
   bool setButtonStyle(ButtonId, StyleId);
   bool setButtonFont(ButtonId, FontId);
   bool setContainerStyle(ContainerId, StyleId);
+  bool setScrollbarStyles(ContainerId, StyleId track, StyleId thumb);
+  bool setLabelStyle(LabelId, StyleId);
+  bool setImageStyle(ImageId, StyleId);
   bool setInputStyle(InputId, StyleId);
   bool setInputFont(InputId, FontId);
   bool setComboStyle(ComboId, StyleId);
+  bool setComboScrollbarStyles(ComboId, StyleId track, StyleId thumb);
   bool setComboFont(ComboId, FontId);
   bool setLabelText(LabelId, std::string);
   bool setLabelColor(LabelId, Color);

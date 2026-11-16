@@ -14,10 +14,10 @@ struct Builder {
     if (!ok)
       throw std::runtime_error("Could not mount " + std::string(name));
   }
-  StyleId style(std::string_view name) const {
+  StyleId style(std::string_view category, std::string_view name) const {
     if (name.empty())
       return {};
-    return resources.styles.at(std::string(name));
+    return resources.styles.at(std::string(category)).at(std::string(name));
   }
   FontId font(std::string_view name) const {
     if (name.empty())
@@ -28,7 +28,14 @@ struct Builder {
                         Layer layer, std::string_view styleName) {
     auto id = ui.createContainer(p.width, p.height);
     if (!styleName.empty())
-      check(ui.setContainerStyle(id, style(styleName)), name);
+      check(ui.setContainerStyle(
+                id, style(styleName == "window" ? "window" : "container",
+                          styleName)),
+            name);
+    if (resources.styles.contains("scrollbar"))
+      check(ui.setScrollbarStyles(id, style("scrollbar", "track"),
+                                  style("scrollbar", "thumb")),
+            name);
     auto attached =
         ui.add(parent, componentRef(ComponentType::Container, id), layer, p);
     check(bool(attached), name);
@@ -42,7 +49,7 @@ struct Builder {
               bool enabled) {
     auto id = ui.createButton(std::move(text), action);
     if (!styleName.empty())
-      check(ui.setButtonStyle(id, style(styleName)), name);
+      check(ui.setButtonStyle(id, style("button", styleName)), name);
     if (!fontName.empty())
       check(ui.setButtonFont(id, font(fontName)), name);
     if (!enabled)
@@ -57,10 +64,7 @@ struct Builder {
              std::string_view fontName) {
     auto id = ui.createLabel(std::move(text));
     if (!styleName.empty()) {
-      const auto *selected = ui.style(style(styleName));
-      check(ui.setLabelColor(id, selected->text), name);
-      if (selected->font != INVALID_FONT)
-        check(ui.setLabelFont(id, selected->font), name);
+      check(ui.setLabelStyle(id, style("label", styleName)), name);
     }
     if (!fontName.empty())
       check(ui.setLabelFont(id, font(fontName)), name);
@@ -75,7 +79,7 @@ struct Builder {
              std::string initialText) {
     auto id = ui.createInput(std::move(placeholder), action);
     if (!styleName.empty())
-      check(ui.setInputStyle(id, style(styleName)), name);
+      check(ui.setInputStyle(id, style("input", styleName)), name);
     if (resources.glyphFont != INVALID_FONT)
       check(ui.setInputFont(id, resources.glyphFont), name);
     if (!fontName.empty())
@@ -93,7 +97,11 @@ struct Builder {
              std::string_view fontName) {
     auto id = ui.createCombo(std::move(items), action, lines);
     if (!styleName.empty())
-      check(ui.setComboStyle(id, style(styleName)), name);
+      check(ui.setComboStyle(id, style("combo", styleName)), name);
+    if (resources.styles.contains("scrollbar"))
+      check(ui.setComboScrollbarStyles(id, style("scrollbar", "track"),
+                                       style("scrollbar", "thumb")),
+            name);
     if (!fontName.empty())
       check(ui.setComboFont(id, font(fontName)), name);
     auto attached = ui.addCombo(parent, id, layer, p);

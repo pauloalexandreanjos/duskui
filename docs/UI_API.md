@@ -40,27 +40,8 @@ Load a sprite definition with `renderer.sprites().load(name, jsonPath, renderer.
 
 Include `<duskui/ui_json.hpp>` and call `loadUIJson(ui, path, options)` before creating views. JSON defines only `fonts`, `defaultFont`, `sprites`, and `styles`. The loader returns named font, sprite resource, and style handles in `JsonDocument`; it does not create views or select the active view. `JsonLoadOptions::renderer` is required when the file names sprites or fonts. Sprite definition paths resolve relative to the UI JSON file unless `spriteDirectory` is set; font paths always resolve relative to the UI JSON file. The loader uploads sprite textures, loads fonts, and creates a glyph atlas for the font marked `generateGlyphs`. If loading fails, `error` identifies the field or file; discard that UI context because some resources may already have been created.
 
-```json
-{
-  "fonts": {
-    "myfont22": {"path": "../../external/duskgpu/assets/AvQest.ttf", "fontsize": 22},
-    "myfont18": {"path": "../../external/duskgpu/assets/AvQest.ttf", "fontsize": 18, "generateGlyphs": true}
-  },
-  "defaultFont": "myfont22",
-  "sprites": {
-    "skin": {"definition": "window_skin.json", "animation": "idle"}
-  },
-  "styles": {
-    "window": {
-      "background": {
-        "type": "nine_slice", "sprite": "skin",
-        "slice": [16, 16, 16, 16], "dest": [24, 24, 24, 24]
-      }
-    },
-    "button": {"font": "myfont22", "normal": [0.2, 0.2, 0.3, 1]}
-  }
-}
-```
+See [UI_SCHEMA.md](UI_SCHEMA.md) for the complete format. A style is nested under its component group, for example `styles.button.primary` or `styles.window.main`. Solid, sprite, and nine-slice paints share the same fields across groups. Scrollbar track and thumb styles can also use sprites.
+
 
 Create and mount the UI in C++:
 
@@ -72,14 +53,14 @@ const auto &resources = loaded.document;
 auto menu = ui.createView("MainMenu");
 auto root = ui.rootContainer(menu);
 auto open = ui.createButton("Open", 11);
-ui.setButtonStyle(open, resources.styles.at("button"));
+ui.setButtonStyle(open, resources.styles.at("button").at("button"));
 auto placed = ui.addButton(root, open, Layer::Inner,
                            {0, 0, 120, 40, Alignment::Center, Alignment::Center});
 if (!placed) throw std::runtime_error("Could not attach Open button");
 ui.changeView(menu); // The application chooses the initial view.
 ```
 
-See [views.cpp](../src/demo/views.cpp) for the complete demo setup. It chooses demo scenarios in code, creates windows with `placement.visible = false`, and keeps their `ElementId` handles for action handlers to show or hide them. Styles accept RGBA arrays for `normal`, `hover`, `pressed`, `focused`, `disabled`, and `text`; backgrounds support `solid`, `texture`, and `nine_slice`. The `fonts` object maps names to a font file `path` and positive `fontsize`. Set `generateGlyphs: true` on the font used for inputs and text that changes at runtime. DuskGPU currently has one active glyph atlas, so only one font may set that flag. `defaultFont` chooses the fallback for static captions; when omitted, the loader chooses the first named font without `generateGlyphs`. Pass `document.defaultFont` to `prepareStaticText` after loading.
+See [views.cpp](../src/demo/views.cpp) for the complete demo setup. It chooses demo scenarios in code, creates windows with `placement.visible = false`, and keeps their `ElementId` handles for action handlers to show or hide them. The `fonts` object maps names to a font file `path` and positive `fontsize`. Set `generateGlyphs: true` on the font used for inputs and text that changes at runtime. DuskGPU currently has one active glyph atlas, so only one font may set that flag. `defaultFont` chooses the fallback for static captions; when omitted, the loader chooses the first named font without `generateGlyphs`. Pass `document.defaultFont` to `prepareStaticText` after loading.
 
 ## Geometry and ownership
 
