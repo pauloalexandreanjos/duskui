@@ -40,11 +40,16 @@ constexpr uint32_t openAction = 1, browseAction = 2, saveAction = 3,
                    backAction = 4, newAction = 5, fontsAction = 6,
                    modalConfirm = 7, modalCancel = 8, previousAction = 9,
                    nextAction = 10, applyFontAction = 11, newFontAction = 12,
-                   deleteFontAction = 13;
+                   deleteFontAction = 13, spritesAction = 14,
+                   applySpriteAction = 15, newSpriteAction = 16,
+                   deleteSpriteAction = 17, fontPreviousAction = 18,
+                   fontNextAction = 19, spritePreviousAction = 20,
+                   spriteNextAction = 21;
 constexpr uint32_t styleActionBase = 1000, propertyActionBase = 2000,
                    typeAction = 3000, spriteAction = 3001, fontAction = 3002,
-                   categoryAction = 3003, fontSelectionAction = 3004,
-                   glyphAction = 3005, defaultFontAction = 3006;
+                   categoryAction = 3003, glyphAction = 3005,
+                   defaultFontAction = 3006, fontListActionBase = 4000,
+                   spriteListActionBase = 5000;
 
 JsonValue value(std::string s) { return JsonValue{std::move(s)}; }
 JsonValue value(double n) { return JsonValue{n}; }
@@ -103,18 +108,21 @@ struct App {
   fs::path path;
   ViewId picker{}, editor{};
   InputId pathInput{}, newNameInput{}, fontNameInput{}, fontPathInput{}, fontSizeInput{};
-  ComboId newCategoryCombo{}, typeCombo{}, spriteCombo{}, fontCombo{}, fontSelectionCombo{}, glyphCombo{}, defaultFontCombo{};
+  InputId spriteNameInput{}, spriteDefinitionInput{}, spriteAnimationInput{};
+  LabelId modalStatusLabel{};
+  ComboId newCategoryCombo{}, typeCombo{}, spriteCombo{}, fontCombo{}, glyphCombo{}, defaultFontCombo{};
   std::vector<Property> properties;
   ContainerId propertyGroup{};
   float propertyGroupY = 0;
   size_t propertyGroupCount = 0;
   std::vector<Selection> entries;
-  std::vector<std::string> spriteOptions, fontOptions, fontSelectionOptions;
+  std::vector<std::string> spriteOptions, fontOptions, listedFonts, listedSprites;
   Selection selected{};
   size_t page = 0;
-  bool showNew = false, showFonts = false, dirty = false, creatingFont = false;
-  std::string status;
-  std::string selectedFont;
+  bool showNew = false, showFonts = false, showSprites = false,
+       dirty = false, creatingFont = false, creatingSprite = false;
+  std::string status, modalStatus, selectedFont, selectedSprite;
+  size_t fontPage = 0, spritePage = 0;
   std::shared_ptr<PickerState> pickerState = std::make_shared<PickerState>();
   Uint64 lastTick = 0;
   StyleId dark{}, panel{}, field{}, accent{}, selectedStyle{}, red{};
@@ -132,6 +140,19 @@ struct App {
     auto *state = new std::shared_ptr<PickerState>(pickerState);
     SDL_ShowOpenFileDialog(dialogCallback, state,
         gpu.getDevice().getWindow(gpu.windowId()).pointer(), filter, 1, nullptr, false);
+  }
+  ResourceId loadBuiltinPlaceholder() {
+    if (builtinPlaceholder.valid()) return builtinPlaceholder;
+    auto sprite = gpu.renderer().sprites().load("__style_creator_placeholder__",
+        std::string(DUSKUI_SPRITE_ROOT) + "/gameplay_image.json",
+        gpu.renderer().textures());
+    if (sprite != INVALID_SPRITE_ID) {
+      builtinPlaceholder = ui.createSpriteResource(
+          gpu.renderer().sprites().access(sprite), "idle");
+      // A previously loaded project may already own this texture.
+      gpu.renderer().textures().execute();
+    }
+    return builtinPlaceholder;
   }
   StyleId solid(Color c, Color text = Color::white()) {
     Style s;
@@ -151,12 +172,18 @@ struct App {
     ui.addInnerContainer(parent, id, p(x, y, w, h));
     return id;
   }
-  void label(ContainerId parent, std::string text, float x, float y,
-             float w, float h, Color c = Color::white()) {
+  LabelId label(ContainerId parent, std::string text, float x, float y,
+                float w, float h, Color c = Color::white()) {
     auto id = ui.createLabel(std::move(text));
     ui.setLabelFont(id, chromeFont);
     ui.setLabelColor(id, c);
     ui.addLabel(parent, id, Layer::Inner, p(x, y, w, h));
+    return id;
+  }
+  void setModalStatus(std::string message) {
+    modalStatus = std::move(message);
+    if (ui.label(modalStatusLabel))
+      ui.setLabelText(modalStatusLabel, modalStatus);
   }
   void button(ContainerId parent, std::string text, uint32_t action,
               float x, float y, float w, float h, StyleId style = {}) {
@@ -241,22 +268,16 @@ struct App {
         example != document.resources.end()) {
       placeholder = example->second;
     } else {
-      if (!builtinPlaceholder.valid()) {
-        auto sprite = gpu.renderer().sprites().load("__style_creator_placeholder__",
-            std::string(DUSKUI_SPRITE_ROOT) + "/gameplay_image.json",
-            gpu.renderer().textures());
-        if (sprite != INVALID_SPRITE_ID) {
-          builtinPlaceholder = ui.createSpriteResource(
-              gpu.renderer().sprites().access(sprite), "idle");
-          gpu.renderer().textures().execute();
-        }
-      }
-      placeholder = builtinPlaceholder;
+      placeholder = loadBuiltinPlaceholder();
     }
     root = std::move(parsed);
     path = std::move(target);
     dirty = false;
-    showNew = showFonts = false;
+    showNew = showFonts = showSprites = false;
+    selectedFont.clear();
+    selectedSprite.clear();
+    modalStatus.clear();
+    fontPage = spritePage = 0;
     selected = {};
     page = 0;
     refreshEntries();
@@ -277,6 +298,16 @@ struct App {
     auto it = r.find("fonts");
     if (it == r.end()) it = r.emplace("fonts", JsonValue{JsonValue::Object{}}).first;
     return object(it->second);
+  }
+  JsonValue::Object &sprites() {
+    auto &r = object(root);
+    auto it = r.find("sprites");
+    if (it == r.end()) it = r.emplace("sprites", JsonValue{JsonValue::Object{}}).first;
+    return object(it->second);
+  }
+  fs::path spriteDirectory() const {
+    return path == fs::path(DUSKUI_ASSET_ROOT) / "assets/ui/demo.json"
+               ? fs::path(DUSKUI_SPRITE_ROOT) : path.parent_path();
   }
   JsonValue::Object *selectedDefinition() {
     auto group = styles().find(selected.category);
@@ -520,7 +551,8 @@ struct App {
     auto r = ui.rootContainer(editor);
     box(r, 0, 0, width, height, dark);
     label(r, "DuskUI Style Creator", 20, 12, 310, 42);
-    label(r, path.filename().string() + (dirty ? " *" : ""), 340, 12, 410, 42);
+    label(r, path.filename().string() + (dirty ? " *" : ""), 340, 12, 400, 42);
+    button(r, "Sprites", spritesAction, 758, 14, 100, 38);
     button(r, "Fonts", fontsAction, 870, 14, 100, 38);
     button(r, "Open", backAction, 980, 14, 100, 38);
     button(r, "Save", saveAction, 1090, 14, 170, 38, accent);
@@ -548,6 +580,7 @@ struct App {
     label(r, status, 308, 735, 590, 30, Color(.9f, .8f, .65f, 1));
     if (showNew) buildNewModal(r);
     if (showFonts) buildFontModal(r);
+    if (showSprites) buildSpriteModal(r);
     ui.changeView(editor);
   }
   void buildNewModal(ContainerId r) {
@@ -566,40 +599,99 @@ struct App {
   void buildFontModal(ContainerId r) {
     auto shield = box(r, 0, 0, width, height, dark);
     ui.setHitBackground(shield, true);
-    auto dialog = box(r, 310, 120, 660, 560, dark);
-    label(dialog, "Fonts", 24, 18, 500, 36);
-    auto names = sortedKeys(fonts());
-    if (selectedFont.empty() && !names.empty() && !creatingFont) selectedFont = names.front();
-    fontSelectionOptions.clear();
-    if (!selectedFont.empty()) fontSelectionOptions.push_back(selectedFont);
-    for (auto &name : names) if (name != selectedFont) fontSelectionOptions.push_back(name);
-    label(dialog, "Existing", 24, 70, 136, 32);
-    fontSelectionCombo = combo(dialog, fontSelectionOptions, fontSelectionAction, 170, 70, 450, 36);
+    auto dialog = box(r, 170, 88, 940, 624, dark);
+    label(dialog, "Project fonts", 24, 18, 500, 36);
+    listedFonts = sortedKeys(fonts());
+    if ((selectedFont.empty() || !fonts().contains(selectedFont)) &&
+        !listedFonts.empty() && !creatingFont) selectedFont = listedFonts.front();
+    auto list = box(dialog, 20, 70, 250, 472, panel);
+    label(list, "Fonts (" + std::to_string(listedFonts.size()) + ")", 12, 10, 220, 30);
+    constexpr size_t perPage = 8;
+    if (fontPage * perPage >= listedFonts.size())
+      fontPage = listedFonts.empty() ? 0 : (listedFonts.size() - 1) / perPage;
+    for (size_t i = fontPage * perPage;
+         i < std::min(listedFonts.size(), (fontPage + 1) * perPage); ++i)
+      button(list, listedFonts[i], fontListActionBase + uint32_t(i),
+             12, 46 + float((i % perPage) * 45), 226, 38,
+             !creatingFont && listedFonts[i] == selectedFont ? selectedStyle : field);
+    button(list, "<", fontPreviousAction, 12, 422, 50, 34);
+    label(list, std::to_string(fontPage + 1) + " / " +
+          std::to_string(std::max<size_t>(1, (listedFonts.size() + perPage - 1) / perPage)),
+          82, 425, 100, 30);
+    button(list, ">", fontNextAction, 188, 422, 50, 34);
+    auto form = box(dialog, 286, 70, 634, 472, panel);
+    label(form, creatingFont ? "Add font" : "Edit font", 18, 10, 580, 34);
     auto it = fonts().find(selectedFont);
     JsonValue::Object *def = creatingFont || it == fonts().end() ? nullptr : it->second.object();
-    label(dialog, "Name", 24, 126, 136, 32);
-    fontNameInput = input(dialog, creatingFont ? "" : selectedFont, 0, 170, 126, 450, 36);
-    label(dialog, "Path", 24, 178, 136, 32);
-    fontPathInput = input(dialog, def ? string(*def, "path") : "", 0, 170, 178, 450, 36);
-    label(dialog, "Size", 24, 230, 136, 32);
-    fontSizeInput = input(dialog, def ? numeric(number(*def, "fontsize", 18)) : "18", 0,
-                          170, 230, 450, 36);
+    label(form, "Name", 18, 62, 136, 32);
+    fontNameInput = input(form, creatingFont ? "" : selectedFont, 0, 166, 62, 442, 36);
+    label(form, "Path", 18, 116, 136, 32);
+    fontPathInput = input(form, def ? string(*def, "path") : "", 0, 166, 116, 442, 36);
+    label(form, "Size", 18, 170, 136, 32);
+    fontSizeInput = input(form, def ? numeric(number(*def, "fontsize", 18)) : "18", 0,
+                          166, 170, 442, 36);
     std::vector<std::string> glyphs{"No", "Yes"};
     if (def && def->contains("generateGlyphs") && def->at("generateGlyphs").boolean() &&
         *def->at("generateGlyphs").boolean()) std::swap(glyphs[0], glyphs[1]);
-    label(dialog, "Editable glyphs", 24, 282, 136, 32);
-    glyphCombo = combo(dialog, glyphs, glyphAction, 170, 282, 450, 36);
+    label(form, "Editable glyphs", 18, 224, 144, 32);
+    glyphCombo = combo(form, glyphs, glyphAction, 166, 224, 442, 36);
     std::vector<std::string> defaults;
     auto currentDefault = defaultFontName();
     if (!currentDefault.empty()) defaults.push_back(currentDefault);
-    for (auto &name : names) if (name != currentDefault) defaults.push_back(name);
-    label(dialog, "Default", 24, 334, 136, 32);
-    defaultFontCombo = combo(dialog, defaults, defaultFontAction, 170, 334, 450, 36);
-    button(dialog, "New", newFontAction, 24, 414, 105, 42);
-    button(dialog, "Delete", deleteFontAction, 142, 414, 105, 42, red);
-    button(dialog, "Apply", applyFontAction, 382, 414, 112, 42, accent);
-    button(dialog, "Close", modalCancel, 506, 414, 112, 42);
-    label(dialog, status, 24, 480, 590, 48, Color(.9f, .8f, .65f, 1));
+    for (auto &name : listedFonts) if (name != currentDefault) defaults.push_back(name);
+    label(form, "Default", 18, 278, 136, 32);
+    defaultFontCombo = combo(form, defaults, defaultFontAction, 166, 278, 442, 36);
+    modalStatusLabel = label(form, modalStatus, 18, 344, 590, 76,
+                             Color(.95f, .78f, .60f, 1));
+    button(dialog, "+ Add font", newFontAction, 20, 558, 150, 42, accent);
+    button(dialog, "Delete", deleteFontAction, 616, 558, 92, 42, red);
+    button(dialog, "Apply", applyFontAction, 720, 558, 92, 42, accent);
+    button(dialog, "Close", modalCancel, 824, 558, 92, 42);
+  }
+  void buildSpriteModal(ContainerId r) {
+    auto shield = box(r, 0, 0, width, height, dark);
+    ui.setHitBackground(shield, true);
+    auto dialog = box(r, 170, 88, 940, 624, dark);
+    label(dialog, "Project sprites", 24, 18, 500, 36);
+    listedSprites = sortedKeys(sprites());
+    if ((selectedSprite.empty() || !sprites().contains(selectedSprite)) &&
+        !listedSprites.empty() && !creatingSprite) selectedSprite = listedSprites.front();
+    auto list = box(dialog, 20, 70, 250, 472, panel);
+    label(list, "Sprites (" + std::to_string(listedSprites.size()) + ")", 12, 10, 220, 30);
+    constexpr size_t perPage = 8;
+    if (spritePage * perPage >= listedSprites.size())
+      spritePage = listedSprites.empty() ? 0 : (listedSprites.size() - 1) / perPage;
+    for (size_t i = spritePage * perPage;
+         i < std::min(listedSprites.size(), (spritePage + 1) * perPage); ++i)
+      button(list, listedSprites[i], spriteListActionBase + uint32_t(i),
+             12, 46 + float((i % perPage) * 45), 226, 38,
+             !creatingSprite && listedSprites[i] == selectedSprite ? selectedStyle : field);
+    button(list, "<", spritePreviousAction, 12, 422, 50, 34);
+    label(list, std::to_string(spritePage + 1) + " / " +
+          std::to_string(std::max<size_t>(1, (listedSprites.size() + perPage - 1) / perPage)),
+          82, 425, 100, 30);
+    button(list, ">", spriteNextAction, 188, 422, 50, 34);
+    auto form = box(dialog, 286, 70, 634, 472, panel);
+    label(form, creatingSprite ? "Add sprite" : "Edit sprite", 18, 10, 580, 34);
+    auto it = sprites().find(selectedSprite);
+    JsonValue::Object *def = creatingSprite || it == sprites().end() ? nullptr : it->second.object();
+    label(form, "Name", 18, 62, 136, 32);
+    spriteNameInput = input(form, creatingSprite ? "" : selectedSprite, 0,
+                            166, 62, 442, 36);
+    label(form, "Definition", 18, 116, 136, 32);
+    spriteDefinitionInput = input(form, def ? string(*def, "definition") : "", 0,
+                                  166, 116, 442, 36);
+    label(form, "Animation", 18, 170, 136, 32);
+    spriteAnimationInput = input(form, def ? string(*def, "animation") : "idle", 0,
+                                 166, 170, 442, 36);
+    label(form, "Definition paths resolve from " + spriteDirectory().string(),
+          18, 234, 590, 62, Color(.8f, .84f, .9f, 1));
+    modalStatusLabel = label(form, modalStatus, 18, 344, 590, 76,
+                             Color(.95f, .78f, .60f, 1));
+    button(dialog, "+ Add sprite", newSpriteAction, 20, 558, 150, 42, accent);
+    button(dialog, "Delete", deleteSpriteAction, 616, 558, 92, 42, red);
+    button(dialog, "Apply", applySpriteAction, 720, 558, 92, 42, accent);
+    button(dialog, "Close", modalCancel, 824, 558, 92, 42);
   }
   void changePaint(std::string type) {
     auto *def = selectedDefinition();
@@ -692,35 +784,36 @@ struct App {
     auto *size = ui.input(fontSizeInput);
     if (!name || !fontPath || !size) return false;
     std::string newName = name->text;
-    if (newName.empty()) { status = "Font name is required"; return false; }
+    if (newName.empty()) { setModalStatus("Font name is required"); return false; }
     auto parsedSize = parseNumber(size->text);
-    if (!parsedSize || *parsedSize <= 0) { status = "Font size must be positive"; return false; }
+    if (!parsedSize || *parsedSize <= 0) { setModalStatus("Font size must be positive"); return false; }
     if ((creatingFont || newName != selectedFont) && fonts().contains(newName)) {
-      status = "Font name already exists"; return false;
+      setModalStatus("Font name already exists"); return false;
     }
     fs::path fontFile = path.parent_path() / fontPath->text;
     std::error_code ec;
-    if (!fs::is_regular_file(fontFile, ec)) { status = "Font file not found"; return false; }
+    if (!fs::is_regular_file(fontFile, ec)) { setModalStatus("Font file not found"); return false; }
     bool glyph = ui.combo(glyphCombo)->items[ui.combo(glyphCombo)->selected] == "Yes";
     if (!glyph && !creatingFont && document.fonts.contains(selectedFont) &&
         document.glyphFont == document.fonts.at(selectedFont)) {
       for (auto &[styleName, entry] : object(styles()["input"]))
         if (string(object(entry), "font") == selectedFont) {
-          status = "Input styles still use this editable font"; return false;
+          setModalStatus("Input styles still use this editable font"); return false;
         }
     }
     if (glyph) for (auto &[other, def] : fonts()) if ((creatingFont || other != selectedFont) &&
         object(def).contains("generateGlyphs") && object(def).at("generateGlyphs").boolean() &&
         *object(def).at("generateGlyphs").boolean()) {
-      status = "Only one font may generate glyphs"; return false;
+      setModalStatus("Only one font may generate glyphs"); return false;
     }
     static uint64_t serial = 0;
     auto id = gpu.renderer().texts().loadFont("__style_creator_edited_" + std::to_string(++serial),
                    fs::absolute(fontFile).string(), float(*parsedSize));
     if (id == INVALID_FONT || (glyph && !gpu.renderer().texts().createAtlas(id))) {
-      status = "Could not load font"; return false;
+      setModalStatus("Could not load font"); return false;
     }
-    auto oldName = creatingFont ? std::string{} : selectedFont;
+    bool wasCreating = creatingFont;
+    auto oldName = wasCreating ? std::string{} : selectedFont;
     auto oldId = oldName.empty() ? INVALID_FONT : document.fonts.at(oldName);
     if (!oldName.empty()) fonts().erase(oldName);
     fonts()[newName] = JsonValue{JsonValue::Object{
@@ -742,28 +835,38 @@ struct App {
     if (chosen && !chosen->items.empty()) {
       auto chosenName = chosen->items[chosen->selected];
       if (chosenName == oldName) chosenName = newName;
-      r["defaultFont"] = value(chosenName);
+      if (document.fonts.contains(chosenName)) r["defaultFont"] = value(chosenName);
     }
     document.defaultFont = document.fonts.at(string(r, "defaultFont"));
     for (auto &[category, defs] : styles())
       for (auto &[styleName, entry] : object(defs)) makeStyle({category, styleName});
     selectedFont = newName;
     creatingFont = false;
+    auto fontNames = sortedKeys(fonts());
+    if (auto it = std::find(fontNames.begin(), fontNames.end(), newName);
+        it != fontNames.end())
+      fontPage = size_t(it - fontNames.begin()) / 8;
     dirty = true;
-    status = "Font updated";
+    setModalStatus(wasCreating ? "Font added" : "Font updated");
     buildEditor();
     return true;
   }
   void deleteFont() {
-    if (!fonts().contains(selectedFont)) return;
-    if (fonts().size() <= 1) { status = "At least one font is required"; return; }
+    if (creatingFont || !fonts().contains(selectedFont)) {
+      setModalStatus("Select a font to delete"); return;
+    }
     for (auto &[category, defs] : styles()) for (auto &[styleName, entry] : object(defs))
       if (string(object(entry), "font") == selectedFont) {
-        status = "Font is used by " + category + " / " + styleName; return;
+        setModalStatus("Font is used by " + category + " / " + styleName); return;
       }
     auto fallback = sortedKeys(fonts());
     fallback.erase(std::remove(fallback.begin(), fallback.end(), selectedFont), fallback.end());
-    if (string(object(root), "defaultFont") == selectedFont) {
+    if (fallback.empty()) {
+      object(root).erase("defaultFont");
+      object(root).erase("fonts");
+      document.defaultFont = INVALID_FONT;
+    } else if (string(object(root), "defaultFont") == selectedFont ||
+               document.defaultFont == document.fonts.at(selectedFont)) {
       object(root)["defaultFont"] = value(fallback.front());
       document.defaultFont = document.fonts.at(fallback.front());
     }
@@ -772,9 +875,109 @@ struct App {
     document.fonts.erase(selectedFont);
     for (auto &[category, defs] : styles())
       for (auto &[styleName, entry] : object(defs)) makeStyle({category, styleName});
-    selectedFont = fallback.front();
+    selectedFont = fallback.empty() ? "" : fallback.front();
+    creatingFont = fallback.empty();
+    fontPage = 0;
     dirty = true;
-    status = "Font removed";
+    setModalStatus("Font removed");
+    buildEditor();
+  }
+  bool applySprite() {
+    auto *name = ui.input(spriteNameInput);
+    auto *definition = ui.input(spriteDefinitionInput);
+    auto *animation = ui.input(spriteAnimationInput);
+    if (!name || !definition || !animation) return false;
+    std::string newName = name->text;
+    if (newName.empty() || definition->text.empty() || animation->text.empty()) {
+      setModalStatus("Name, definition, and animation are required"); return false;
+    }
+    if ((creatingSprite || newName != selectedSprite) && sprites().contains(newName)) {
+      setModalStatus("Sprite name already exists"); return false;
+    }
+    fs::path definitionFile = spriteDirectory() / definition->text;
+    std::ifstream source(definitionFile, std::ios::binary);
+    if (!source) { setModalStatus("Sprite definition file not found"); return false; }
+    std::string contents((std::istreambuf_iterator<char>(source)), {});
+    JsonValue config;
+    JsonParser parser(contents);
+    if (!parser.parse(config) || !config.object()) {
+      setModalStatus("Invalid sprite definition JSON"); return false;
+    }
+    auto texture = config.object()->find("texture");
+    auto textureName = texture != config.object()->end() && texture->second.object()
+                           ? string(object(texture->second), "name") : std::string{};
+    if (textureName.empty()) {
+      setModalStatus("Sprite definition has no texture name"); return false;
+    }
+    bool needsUpload = !gpu.renderer().textures().findId(textureName);
+    static uint64_t serial = 0;
+    auto id = gpu.renderer().sprites().load(
+        "__style_creator_sprite_" + std::to_string(++serial),
+        fs::absolute(definitionFile).string(), gpu.renderer().textures());
+    if (id == INVALID_SPRITE_ID) {
+      setModalStatus("Could not load sprite definition"); return false;
+    }
+    if (needsUpload && !gpu.renderer().textures().execute()) {
+      setModalStatus("Could not upload sprite texture"); return false;
+    }
+    auto resource = ui.createSpriteResource(gpu.renderer().sprites().access(id),
+                                            animation->text);
+    if (!resource.valid()) {
+      setModalStatus("Animation was not found in the sprite definition"); return false;
+    }
+    std::string oldName = creatingSprite ? std::string{} : selectedSprite;
+    ResourceId oldResource{};
+    if (!oldName.empty()) {
+      auto old = document.resources.find(oldName);
+      if (old != document.resources.end()) oldResource = old->second;
+      sprites().erase(oldName);
+      document.resources.erase(oldName);
+    }
+    sprites()[newName] = JsonValue{JsonValue::Object{
+        {"definition", value(definition->text)},
+        {"animation", value(animation->text)}}};
+    document.resources[newName] = resource;
+    for (auto &[category, defs] : styles())
+      for (auto &[styleName, entry] : object(defs)) {
+        auto &styleDefinition = object(entry);
+        if (!oldName.empty() && string(styleDefinition, "sprite") == oldName)
+          styleDefinition["sprite"] = value(newName);
+        makeStyle({category, styleName});
+      }
+    if (newName == "gameplay") placeholder = resource;
+    else if (oldResource.valid() && placeholder == oldResource)
+      placeholder = loadBuiltinPlaceholder();
+    selectedSprite = newName;
+    creatingSprite = false;
+    auto spriteNames = sortedKeys(sprites());
+    if (auto it = std::find(spriteNames.begin(), spriteNames.end(), newName);
+        it != spriteNames.end())
+      spritePage = size_t(it - spriteNames.begin()) / 8;
+    dirty = true;
+    setModalStatus(oldName.empty() ? "Sprite added" : "Sprite updated");
+    buildEditor();
+    return true;
+  }
+  void deleteSprite() {
+    if (creatingSprite || !sprites().contains(selectedSprite)) {
+      setModalStatus("Select a sprite to delete"); return;
+    }
+    for (auto &[category, defs] : styles())
+      for (auto &[styleName, entry] : object(defs))
+        if (string(object(entry), "sprite") == selectedSprite) {
+          setModalStatus("Sprite is used by " + category + " / " + styleName);
+          return;
+        }
+    auto old = document.resources.find(selectedSprite);
+    if (old != document.resources.end() && placeholder == old->second)
+      placeholder = loadBuiltinPlaceholder();
+    document.resources.erase(selectedSprite);
+    sprites().erase(selectedSprite);
+    auto remaining = sortedKeys(sprites());
+    selectedSprite = remaining.empty() ? "" : remaining.front();
+    spritePage = 0;
+    dirty = true;
+    setModalStatus("Sprite removed");
     buildEditor();
   }
   void save() {
@@ -835,18 +1038,14 @@ struct App {
           if (c && d) { (*d)["font"] = value(c->items[c->selected]); makeStyle(selected); dirty = true; buildEditor(); }
           continue;
         }
-        if (a == fontSelectionAction) {
-          auto c = ui.combo(fontSelectionCombo); if (c) {
-            selectedFont = c->items[c->selected]; creatingFont = false; buildEditor(); }
-          continue;
-        }
         if (a == defaultFontAction) {
           auto c = ui.combo(defaultFontCombo);
-          if (c) { object(root)["defaultFont"] = value(c->items[c->selected]);
+          if (c && document.fonts.contains(c->items[c->selected])) {
+            object(root)["defaultFont"] = value(c->items[c->selected]);
             document.defaultFont = document.fonts.at(c->items[c->selected]);
             for (auto &[category, defs] : styles())
               for (auto &[styleName, entry] : object(defs)) makeStyle({category, styleName});
-            dirty = true; status = "Default font updated"; buildEditor(); }
+            dirty = true; setModalStatus("Default font updated"); }
           continue;
         }
       }
@@ -854,19 +1053,55 @@ struct App {
       if (a >= styleActionBase && a < propertyActionBase) {
         size_t i = a - styleActionBase;
         if (i < entries.size()) { selected = entries[i]; buildEditor(); }
+      } else if (a >= fontListActionBase && a < spriteListActionBase) {
+        size_t i = a - fontListActionBase;
+        if (i < listedFonts.size()) {
+          selectedFont = listedFonts[i]; creatingFont = false;
+          setModalStatus(""); buildEditor();
+        }
+      } else if (a >= spriteListActionBase && a < spriteListActionBase + 1000) {
+        size_t i = a - spriteListActionBase;
+        if (i < listedSprites.size()) {
+          selectedSprite = listedSprites[i]; creatingSprite = false;
+          setModalStatus(""); buildEditor();
+        }
       } else if (a == browseAction) browse();
       else if (a == openAction) { auto in = ui.input(pathInput); if (in) openFile(in->text); }
       else if (a == saveAction) save();
       else if (a == backAction) { buildPicker(); ui.changeView(picker); }
-      else if (a == newAction) { showNew = true; showFonts = false; buildEditor(); }
-      else if (a == fontsAction) { showFonts = true; showNew = false; creatingFont = false; buildEditor(); }
-      else if (a == modalCancel) { showNew = showFonts = false; buildEditor(); }
+      else if (a == newAction) { showNew = true; showFonts = showSprites = false; buildEditor(); }
+      else if (a == fontsAction) {
+        showFonts = true; showNew = showSprites = false; creatingFont = false;
+        setModalStatus(""); buildEditor();
+      }
+      else if (a == spritesAction) {
+        showSprites = true; showNew = showFonts = false; creatingSprite = false;
+        setModalStatus(""); buildEditor();
+      }
+      else if (a == modalCancel) { showNew = showFonts = showSprites = false; buildEditor(); }
       else if (a == modalConfirm) { if (!createNewStyle()) buildEditor(); }
       else if (a == previousAction) { if (page) --page; buildEditor(); }
       else if (a == nextAction) { if ((page + 1) * 13 < entries.size()) ++page; buildEditor(); }
-      else if (a == applyFontAction) { if (!applyFont()) buildEditor(); }
-      else if (a == newFontAction) { creatingFont = true; buildEditor(); }
+      else if (a == applyFontAction) applyFont();
+      else if (a == newFontAction) {
+        creatingFont = true; setModalStatus(""); buildEditor();
+      }
       else if (a == deleteFontAction) deleteFont();
+      else if (a == applySpriteAction) applySprite();
+      else if (a == newSpriteAction) {
+        creatingSprite = true; setModalStatus(""); buildEditor();
+      }
+      else if (a == deleteSpriteAction) deleteSprite();
+      else if (a == fontPreviousAction) { if (fontPage) --fontPage; buildEditor(); }
+      else if (a == fontNextAction) {
+        if ((fontPage + 1) * 8 < listedFonts.size()) ++fontPage;
+        buildEditor();
+      }
+      else if (a == spritePreviousAction) { if (spritePage) --spritePage; buildEditor(); }
+      else if (a == spriteNextAction) {
+        if ((spritePage + 1) * 8 < listedSprites.size()) ++spritePage;
+        buildEditor();
+      }
     }
   }
   void pollDialog() {

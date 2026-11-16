@@ -7,7 +7,9 @@
 - [x] Add new style dialog and font management form.
 - [x] Save edits to the selected JSON file with a temporary file and atomic rename.
 - [x] Build, run automated checks, and verify all demo executables still build.
+- [x] Show project fonts in a selectable list and keep font errors inside the dialog.
+- [x] Add project sprite management with create, edit, delete, and reference checks.
 
 The creator uses basic solid colors for its own interface. Its editable document follows [the resource schema](docs/UI_SCHEMA.md).
 
-Run `build/duskui_style_creator` to choose a file, or pass its path as the first argument. The editor writes the selected file when **Save** is clicked. Fonts use paths relative to that file; the font form can create, update, and remove unreferenced fonts, and choose the default font. The property panel scrolls to show all state colors.
+Run `build/duskui_style_creator` to choose a file, or pass its path as the first argument. The editor writes the selected file when **Save** is clicked. **Fonts** lists the project fonts and lets you add, edit, remove, and choose the default font. Font paths are relative to the UI JSON file. **Sprites** lists the project sprites and lets you add, edit, and remove sprite definitions; definition paths resolve from the UI JSON directory, or the configured build sprite directory for the bundled demo. A font or sprite referenced by a style cannot be deleted. The property panel scrolls to show all state colors.
