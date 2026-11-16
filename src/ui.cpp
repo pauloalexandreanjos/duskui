@@ -1884,13 +1884,13 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
           auto placement = p->placement;
           placement.width = r.w;
           placement.height = r.h;
-          if (resizeEdges_ & 1) {
+          if (resizeEdges_ & 3) {
             placement.alignX = Alignment::Start;
             placement.x =
                 r.x - parentBase.x +
                 (p->layer == Layer::Inner && parent ? parent->scrollX : 0);
           }
-          if (resizeEdges_ & 4) {
+          if (resizeEdges_ & 12) {
             placement.alignY = Alignment::Start;
             placement.y =
                 r.y - parentBase.y +

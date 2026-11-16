@@ -515,6 +515,60 @@ static void interactionResizeTests() {
   assert(ui.setViewEnabled(view, true));
   assert(ui.container(c));
 }
+static void centeredWindowResizeTests() {
+  struct ResizeCase {
+    float gripX, gripY, moveX, moveY;
+    Rect expected;
+    Alignment alignX, alignY;
+  };
+  const ResizeCase cases[] = {
+      {300, 200, 320, 200, {200, 160, 120, 80}, Alignment::Start,
+       Alignment::Center},
+      {250, 240, 250, 255, {200, 160, 100, 95}, Alignment::Center,
+       Alignment::Start},
+      {200, 200, 180, 200, {180, 160, 120, 80}, Alignment::Start,
+       Alignment::Center},
+      {250, 160, 250, 145, {200, 145, 100, 95}, Alignment::Center,
+       Alignment::Start},
+      {300, 240, 320, 255, {200, 160, 120, 95}, Alignment::Start,
+       Alignment::Start},
+  };
+  for (const auto &sample : cases) {
+    UIContext ui;
+    ui.setViewport(500, 400);
+    auto root = ui.rootContainer(ui.createView("centered resize"));
+    auto window = ui.createContainer(100, 80);
+    auto placed = ui.addInnerContainer(
+        root, window,
+        {0, 0, 100, 80, Alignment::Center, Alignment::Center});
+    assert(placed);
+    assert(ui.setResizable(window, true));
+    ui.update();
+    assert(near(ui.container(window)->outer.x, 200));
+    assert(near(ui.container(window)->outer.y, 160));
+
+    SDL_Event down{};
+    down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    down.button.button = SDL_BUTTON_LEFT;
+    down.button.x = sample.gripX;
+    down.button.y = sample.gripY;
+    assert(ui.processEvent(down));
+    SDL_Event motion{};
+    motion.type = SDL_EVENT_MOUSE_MOTION;
+    motion.motion.x = sample.moveX;
+    motion.motion.y = sample.moveY;
+    assert(ui.processEvent(motion));
+    ui.update();
+    const auto actual = ui.container(window)->outer;
+    assert(near(actual.x, sample.expected.x));
+    assert(near(actual.y, sample.expected.y));
+    assert(near(actual.w, sample.expected.w));
+    assert(near(actual.h, sample.expected.h));
+    const auto placement = ui.element(placed.value)->placement;
+    assert(placement.alignX == sample.alignX);
+    assert(placement.alignY == sample.alignY);
+  }
+}
 static void resizeCursorTests() {
   UIContext ui;
   auto view = ui.createView("cursors");
@@ -966,6 +1020,7 @@ int main() {
   scrollbarCommands();
   wheelAndClipTests();
   interactionResizeTests();
+  centeredWindowResizeTests();
   resizeCursorTests();
   systemCursorIntegrationTest();
   dragTests();
