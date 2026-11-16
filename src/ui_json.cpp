@@ -6,7 +6,6 @@
 #include <iterator>
 #include <limits>
 #include <stdexcept>
-#include <unordered_set>
 #include <variant>
 
 namespace dusk::ui {
@@ -301,33 +300,15 @@ float asFloat(const JsonValue &value, const std::string &where) {
     fail(where, "expected finite number");
   return static_cast<float>(*number);
 }
-uint32_t asUint(const JsonValue &value, const std::string &where) {
-  auto *number = value.number();
-  if (!number || *number < 0 || *number > UINT32_MAX ||
-      std::floor(*number) != *number)
-    fail(where, "expected unsigned integer");
-  return static_cast<uint32_t>(*number);
-}
 bool asBool(const JsonValue &value, const std::string &where) {
   if (auto *boolean = value.boolean())
     return *boolean;
   fail(where, "expected boolean");
 }
-std::string optionalString(const JsonValue::Object &object,
-                           std::string_view key, std::string fallback,
-                           const std::string &where) {
-  auto *value = member(object, key);
-  return value ? asString(*value, where + "." + std::string(key)) : fallback;
-}
 bool optionalBool(const JsonValue::Object &object, std::string_view key,
                   bool fallback, const std::string &where) {
   auto *value = member(object, key);
   return value ? asBool(*value, where + "." + std::string(key)) : fallback;
-}
-uint32_t optionalUint(const JsonValue::Object &object, std::string_view key,
-                      uint32_t fallback, const std::string &where) {
-  auto *value = member(object, key);
-  return value ? asUint(*value, where + "." + std::string(key)) : fallback;
 }
 std::array<float, 4> fourNumbers(const JsonValue &value,
                                   const std::string &where) {
@@ -344,61 +325,11 @@ Color color(const JsonValue &value, const std::string &where) {
       fail(where, "color channels must be between 0 and 1");
   return {values[0], values[1], values[2], values[3]};
 }
-Alignment alignment(std::string text, const std::string &where) {
-  if (text == "start") return Alignment::Start;
-  if (text == "center") return Alignment::Center;
-  if (text == "end") return Alignment::End;
-  fail(where, "unknown alignment '" + text + "'");
-}
-Placement placement(const JsonValue &value, const std::string &where) {
-  auto &object = asObject(value, where);
-  checkKeys(object, {"x", "y", "width", "height", "align_x", "align_y",
-                     "visible", "enabled"}, where);
-  Placement result;
-  result.x = asFloat(required(object, "x", where), where + ".x");
-  result.y = asFloat(required(object, "y", where), where + ".y");
-  result.width = asFloat(required(object, "width", where), where + ".width");
-  result.height = asFloat(required(object, "height", where), where + ".height");
-  if (result.width < 0 || result.height < 0)
-    fail(where, "width and height must be nonnegative");
-  result.alignX = alignment(optionalString(object, "align_x", "start", where),
-                            where + ".align_x");
-  result.alignY = alignment(optionalString(object, "align_y", "start", where),
-                            where + ".align_y");
-  result.visible = optionalBool(object, "visible", true, where);
-  result.enabled = optionalBool(object, "enabled", true, where);
-  return result;
-}
-Layer layer(const JsonValue::Object &object, const std::string &where) {
-  auto text = optionalString(object, "layer", "inner", where);
-  if (text == "inner") return Layer::Inner;
-  if (text == "outer") return Layer::Outer;
-  fail(where, "unknown layer '" + text + "'");
-}
-bool included(const JsonValue::Object &object, int scenario,
-              const std::string &where) {
-  auto *value = member(object, "scenarios");
-  if (!value) return true;
-  auto &array = asArray(*value, where + ".scenarios");
-  if (array.empty()) fail(where, "scenarios cannot be empty");
-  bool found = false;
-  for (const auto &entry : array)
-    found |= asUint(entry, where + ".scenarios") ==
-             static_cast<uint32_t>(scenario);
-  return found;
-}
-
 struct Builder {
   UIContext &ui;
   JsonLoadOptions options;
   std::filesystem::path file;
   JsonDocument document;
-  std::unordered_set<std::string> ids;
-
-  void registerId(const std::string &id, const std::string &where) {
-    if (!ids.insert(id).second)
-      fail(where, "duplicate component id '" + id + "'");
-  }
   FontId font(const JsonValue::Object &object, const std::string &where) {
     auto *value = member(object, "font");
     if (!value) return INVALID_FONT;
@@ -464,15 +395,6 @@ struct Builder {
       if (!options.renderer->texts().createAtlas(document.glyphFont))
         fail("fonts." + glyphName, "failed to create glyph atlas");
     }
-  }
-  StyleId style(const JsonValue::Object &object, const std::string &where) {
-    auto *value = member(object, "style");
-    if (!value) return {};
-    auto name = asString(*value, where + ".style");
-    auto it = document.styles.find(name);
-    if (it == document.styles.end())
-      fail(where, "unknown style '" + name + "'");
-    return it->second;
   }
   ResourceId sprite(const JsonValue::Object &object,
                     const std::string &where) {
@@ -568,250 +490,7 @@ struct Builder {
       document.styles.emplace(name, ui.createStyle(result));
     }
   }
-  void properties(ContainerId id, const JsonValue::Object &object,
-                  const std::string &where) {
-    ui.setContainerAction(id, optionalUint(object, "action", 0, where));
-    auto s = style(object, where);
-    if (s.valid()) ui.setContainerStyle(id, s);
-    if (auto *value = member(object, "margins")) {
-      auto numbers = fourNumbers(*value, where + ".margins");
-      Insets m;
-      for (float number : numbers)
-        if (number < 0 || double(number) > double(INT32_MAX) ||
-            std::floor(number) != number)
-          fail(where, "margins must be nonnegative integers");
-      m.top = static_cast<int32_t>(numbers[0]);
-      m.bottom = static_cast<int32_t>(numbers[1]);
-      m.left = static_cast<int32_t>(numbers[2]);
-      m.right = static_cast<int32_t>(numbers[3]);
-      ui.setMargins(id, m);
-    }
-    ui.setScrollable(id, optionalBool(object, "scrollable", false, where));
-    ui.setResizable(id, optionalBool(object, "resizable", false, where));
-    ui.setFollowParentResize(
-        id, optionalBool(object, "follow_parent_resize", false, where));
-    ui.setDraggable(id, optionalBool(object, "draggable", false, where));
-    ui.setHitBackground(id, optionalBool(object, "hit_background", false, where));
-    if (auto *value = member(object, "drag_region")) {
-      auto numbers = fourNumbers(*value, where + ".drag_region");
-      if (numbers[2] < 0 || numbers[3] < 0 ||
-          !ui.setDragRegion(id, {numbers[0], numbers[1], numbers[2], numbers[3]}))
-        fail(where, "invalid drag region");
-    }
-    if (auto *value = member(object, "size_limits")) {
-      auto numbers = fourNumbers(*value, where + ".size_limits");
-      for (float number : numbers)
-        if (number < 0) fail(where, "negative size limit");
-      if (!ui.setSizeLimits(id, numbers[0], numbers[1], numbers[2], numbers[3]))
-        fail(where, "invalid size limits");
-    }
-  }
-  void validateChildren(const JsonValue::Object &parent,
-                        const std::string &where, int depth) {
-    if (depth > 64) fail(where, "component nesting too deep");
-    auto *value = member(parent, "children");
-    if (!value) return;
-    auto &items = asArray(*value, where + ".children");
-    for (size_t i = 0; i < items.size(); ++i) {
-      auto location = where + ".children[" + std::to_string(i) + "]";
-      auto &node = asObject(items[i], location);
-      checkKeys(node, {"id", "type", "placement", "layer", "scenarios",
-                       "style", "margins", "scrollable", "resizable",
-                       "draggable", "follow_parent_resize", "hit_background", "drag_region",
-                       "size_limits", "children", "text", "action",
-                       "enabled", "color", "placeholder", "items",
-                       "visible_lines", "sprite", "font"}, location);
-      registerId(named(node, "id", location), location);
-      auto type = named(node, "type", location);
-      placement(required(node, "placement", location), location + ".placement");
-      layer(node, location);
-      included(node, options.scenario, location);
-      auto s = style(node, location);
-      auto selectedFont = font(node, location);
-      if (type == "container") {
-        if (selectedFont != INVALID_FONT)
-          fail(location, "containers do not use fonts");
-        optionalUint(node, "action", 0, location);
-        for (const auto &key : {"scrollable", "resizable", "draggable",
-                                "follow_parent_resize", "hit_background"})
-          optionalBool(node, key, false, location);
-        if (auto *m = member(node, "margins")) {
-          for (float number : fourNumbers(*m, location + ".margins"))
-            if (number < 0 || double(number) > double(INT32_MAX) ||
-                std::floor(number) != number)
-              fail(location, "invalid margins");
-        }
-        if (auto *r = member(node, "drag_region")) {
-          auto numbers = fourNumbers(*r, location + ".drag_region");
-          if (numbers[2] < 0 || numbers[3] < 0)
-            fail(location, "invalid drag region");
-        }
-        if (auto *limits = member(node, "size_limits"))
-          for (float number : fourNumbers(*limits, location + ".size_limits"))
-            if (number < 0) fail(location, "negative size limit");
-        validateChildren(node, location, depth + 1);
-      } else {
-        if (member(node, "children"))
-          fail(location, "only containers may have children");
-        if (member(node, "follow_parent_resize"))
-          fail(location, "only containers may follow parent resize");
-        if (type == "button") {
-          asString(required(node, "text", location), location + ".text");
-          optionalUint(node, "action", 0, location);
-          optionalBool(node, "enabled", true, location);
-        } else if (type == "label") {
-          asString(required(node, "text", location), location + ".text");
-          if (member(node, "action")) fail(location, "labels do not emit actions");
-          if (auto *c = member(node, "color")) color(*c, location + ".color");
-        } else if (type == "input") {
-          optionalString(node, "placeholder", "", location);
-          optionalUint(node, "action", 0, location);
-          if (auto *t = member(node, "text")) asString(*t, location + ".text");
-          if (!document.fonts.empty()) {
-            FontId effective = selectedFont != INVALID_FONT
-                                   ? selectedFont
-                                   : s.valid() && ui.style(s)->font != INVALID_FONT
-                                         ? ui.style(s)->font
-                                         : document.glyphFont;
-            if (document.glyphFont == INVALID_FONT ||
-                effective != document.glyphFont)
-              fail(location, "inputs require the generateGlyphs font");
-          }
-        } else if (type == "combo") {
-          auto &values = asArray(required(node, "items", location), location + ".items");
-          if (values.empty()) fail(location, "combo items cannot be empty");
-          for (const auto &entry : values) asString(entry, location + ".items");
-          optionalUint(node, "action", 0, location);
-          if (optionalUint(node, "visible_lines", 5, location) == 0)
-            fail(location, "visible_lines must be positive");
-        } else if (type == "image") {
-          if (s.valid() || member(node, "action") ||
-              selectedFont != INVALID_FONT)
-            fail(location, "images do not accept styles, fonts or emit actions");
-          sprite(node, location);
-        } else {
-          fail(location, "unknown component type '" + type + "'");
-        }
-      }
-    }
-  }
-  void children(ContainerId parent, const JsonValue::Object &object,
-                const std::string &where, int depth) {
-    if (depth > 64) fail(where, "component nesting too deep");
-    auto *value = member(object, "children");
-    if (!value) return;
-    auto &items = asArray(*value, where + ".children");
-    for (size_t i = 0; i < items.size(); ++i) {
-      auto itemWhere = where + ".children[" + std::to_string(i) + "]";
-      auto &node = asObject(items[i], itemWhere);
-      bool active = included(node, options.scenario, itemWhere);
-      auto id = named(node, "id", itemWhere);
-      if (!active) continue;
-      auto type = named(node, "type", itemWhere);
-      auto p = placement(required(node, "placement", itemWhere),
-                         itemWhere + ".placement");
-      auto l = layer(node, itemWhere);
-      Result<ElementId> attached;
-      if (type == "container") {
-        auto container = ui.createContainer(p.width, p.height);
-        document.containers.emplace(id, container);
-        properties(container, node, itemWhere);
-        attached = ui.add(parent, componentRef(ComponentType::Container, container), l, p);
-        if (!attached) fail(itemWhere, "could not attach container");
-        document.elements.emplace(id, attached.value);
-        children(container, node, itemWhere, depth + 1);
-        continue;
-      }
-      auto s = style(node, itemWhere);
-      auto selectedFont = font(node, itemWhere);
-      if (type == "button") {
-        auto button = ui.createButton(asString(required(node, "text", itemWhere),
-                                                itemWhere + ".text"),
-                                      optionalUint(node, "action", 0, itemWhere));
-        if (s.valid()) ui.setButtonStyle(button, s);
-        if (selectedFont != INVALID_FONT) ui.setButtonFont(button, selectedFont);
-        ui.setButtonEnabled(button, optionalBool(node, "enabled", true, itemWhere));
-        document.buttons.emplace(id, button);
-        attached = ui.addButton(parent, button, l, p);
-      } else if (type == "label") {
-        if (member(node, "action"))
-          fail(itemWhere, "labels do not emit actions");
-        auto label = ui.createLabel(asString(required(node, "text", itemWhere),
-                                              itemWhere + ".text"));
-        if (s.valid()) ui.setLabelColor(label, ui.style(s)->text);
-        if (s.valid() && ui.style(s)->font != INVALID_FONT)
-          ui.setLabelFont(label, ui.style(s)->font);
-        if (selectedFont != INVALID_FONT) ui.setLabelFont(label, selectedFont);
-        if (auto *value = member(node, "color"))
-          ui.setLabelColor(label, color(*value, itemWhere + ".color"));
-        document.labels.emplace(id, label);
-        attached = ui.addLabel(parent, label, l, p);
-      } else if (type == "input") {
-        auto input = ui.createInput(optionalString(node, "placeholder", "", itemWhere),
-                                     optionalUint(node, "action", 0, itemWhere));
-        if (s.valid()) ui.setInputStyle(input, s);
-        if (document.glyphFont != INVALID_FONT)
-          ui.setInputFont(input, document.glyphFont);
-        if (auto *text = member(node, "text"))
-          ui.setInputText(input, asString(*text, itemWhere + ".text"));
-        document.inputs.emplace(id, input);
-        attached = ui.addInput(parent, input, l, p);
-      } else if (type == "combo") {
-        auto &values = asArray(required(node, "items", itemWhere), itemWhere + ".items");
-        std::vector<std::string> texts;
-        for (const auto &entry : values)
-          texts.push_back(asString(entry, itemWhere + ".items"));
-        if (texts.empty()) fail(itemWhere, "combo items cannot be empty");
-        auto lines = optionalUint(node, "visible_lines", 5, itemWhere);
-        if (lines == 0) fail(itemWhere, "visible_lines must be positive");
-        auto combo = ui.createCombo(std::move(texts),
-                                    optionalUint(node, "action", 0, itemWhere), lines);
-        if (s.valid()) ui.setComboStyle(combo, s);
-        if (selectedFont != INVALID_FONT) ui.setComboFont(combo, selectedFont);
-        document.combos.emplace(id, combo);
-        attached = ui.addCombo(parent, combo, l, p);
-      } else if (type == "image") {
-        if (s.valid() || member(node, "action"))
-          fail(itemWhere, "images do not accept styles or emit actions");
-        auto resource = sprite(node, itemWhere);
-        auto image = ui.createImage(resource);
-        document.images.emplace(id, image);
-        attached = ui.addImage(parent, image, l, p);
-      } else {
-        fail(itemWhere, "unknown component type '" + type + "'");
-      }
-      if (!attached) fail(itemWhere, "could not attach " + type);
-      document.elements.emplace(id, attached.value);
-    }
-  }
-  void loadViews(const JsonValue::Object &root) {
-    auto &views = asArray(required(root, "views", "ui"), "views");
-    if (views.empty()) fail("views", "at least one view is required");
-    for (size_t i = 0; i < views.size(); ++i) {
-      auto where = "views[" + std::to_string(i) + "]";
-      auto &object = asObject(views[i], where);
-      checkKeys(object, {"id", "name", "action", "children", "style", "margins",
-                         "scrollable", "resizable", "draggable",
-                         "hit_background", "drag_region", "size_limits"}, where);
-      registerId(named(object, "id", where), where);
-      validateChildren(object, where, 0);
-    }
-    for (size_t i = 0; i < views.size(); ++i) {
-      auto where = "views[" + std::to_string(i) + "]";
-      auto &object = asObject(views[i], where);
-      auto id = named(object, "id", where);
-      auto name = optionalString(object, "name", id, where);
-      auto view = ui.createView(name);
-      document.views.emplace(id, view);
-      document.containers.emplace(id, ui.rootContainer(view));
-      properties(ui.rootContainer(view), object, where);
-      children(ui.rootContainer(view), object, where, 0);
-    }
-    auto active = named(root, "initial_view", "ui");
-    auto found = document.views.find(active);
-    if (found == document.views.end()) fail("ui", "unknown initial view '" + active + "'");
-    ui.changeView(found->second);
-  }
+
 };
 } // namespace
 
@@ -828,12 +507,10 @@ JsonLoadResult loadUIJson(UIContext &ui, const std::filesystem::path &file,
     if (!parser.parse(root)) fail(file.string(), parser.error());
     Builder builder{ui, std::move(options), file};
     auto &object = asObject(root, "ui");
-    checkKeys(object, {"sprites", "fonts", "defaultFont", "styles",
-                       "initial_view", "views"}, "ui");
+    checkKeys(object, {"sprites", "fonts", "defaultFont", "styles"}, "ui");
     builder.loadFonts(object);
     builder.loadSprites(object);
     builder.loadStyles(object);
-    builder.loadViews(object);
     return {std::move(builder.document), {}};
   } catch (const std::exception &error) {
     return {{}, error.what()};

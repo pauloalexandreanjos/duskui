@@ -36,9 +36,9 @@ Load a sprite definition with `renderer.sprites().load(name, jsonPath, renderer.
 
 `createResource(textureId, source)` remains available for a plain texture or source rectangle. Both resource kinds work with textured and nine-slice styles. A sprite-backed nine-slice uses the current frame as its source rectangle; grayscale rendering uses that frame through DuskGPU's `drawBlackAndWhite`. Removing an image placement destroys the image component but leaves its resource available.
 
-## JSON UI definitions
+## JSON resources and code-defined views
 
-Include `<duskui/ui_json.hpp>` and call `loadUIJson(ui, path, options)` before the first frame. `JsonLoadOptions::renderer` is required when the file names sprites or fonts. Sprite definition paths resolve relative to the UI JSON file unless `spriteDirectory` is set; font paths always resolve relative to the UI JSON file. The loader calls DuskGPU's `SpriteManager::load` for each sprite and submits the texture upload. It also loads each named font and creates a glyph atlas for the font marked `generateGlyphs`. It returns a `JsonDocument` with maps of named views, elements, containers, controls, styles, fonts, and resources, plus `defaultFont` and `glyphFont` handles. If loading fails, `error` contains the file or field responsible; discard that UI context. The demo treats any such failure as an application startup failure.
+Include `<duskui/ui_json.hpp>` and call `loadUIJson(ui, path, options)` before creating views. JSON defines only `fonts`, `defaultFont`, `sprites`, and `styles`. The loader returns named font, sprite resource, and style handles in `JsonDocument`; it does not create views or select the active view. `JsonLoadOptions::renderer` is required when the file names sprites or fonts. Sprite definition paths resolve relative to the UI JSON file unless `spriteDirectory` is set; font paths always resolve relative to the UI JSON file. The loader uploads sprite textures, loads fonts, and creates a glyph atlas for the font marked `generateGlyphs`. If loading fails, `error` identifies the field or file; discard that UI context because some resources may already have been created.
 
 ```json
 {
@@ -57,29 +57,33 @@ Include `<duskui/ui_json.hpp>` and call `loadUIJson(ui, path, options)` before t
         "slice": [16, 16, 16, 16], "dest": [24, 24, 24, 24]
       }
     },
-    "button": {"font": "myfont22", "normal": [0.2, 0.2, 0.3, 1], "hover": [0.3, 0.4, 0.5, 1]}
-  },
-  "initial_view": "menu",
-  "views": [{
-    "id": "menu", "name": "MainMenu", "children": [{
-      "id": "open", "type": "button", "text": "Open", "action": 11,
-      "style": "button", "layer": "inner",
-      "placement": {"x": 0, "y": 0, "width": 120, "height": 40,
-                    "align_x": "center", "align_y": "center"}
-    }]
-  }]
+    "button": {"font": "myfont22", "normal": [0.2, 0.2, 0.3, 1]}
+  }
 }
 ```
 
-Every child has a unique `id`, `type`, and `placement`. Types are `container`, `button`, `label`, `input`, `combo`, and `image`. The optional layer is `inner` by default or `outer`. Placement supports `visible` and `enabled` booleans and `start`, `center`, or `end` alignment on each axis. Containers own nested `children` and support `style`, `margins` (`top,bottom,left,right`), `scrollable`, `resizable`, `draggable`, `follow_parent_resize`, `drag_region`, `size_limits`, and `hit_background`. Styles accept RGBA arrays for `normal`, `hover`, `pressed`, `focused`, `disabled`, and `text`; backgrounds support `solid`, `texture`, and `nine_slice`. A `label` may use a style's text color or its own `color`. An `image` names a sprite resource. A combo has `items` and optional `visible_lines` (default 5). Views, containers, buttons, combos, and inputs accept an unsigned `action` number. Click, value change, submit, focus, and close-request events carry the emitting component's action number. Inputs also accept `placeholder` and initial `text`.
+Create and mount the UI in C++:
 
-The `fonts` object maps names to a font file `path` and positive `fontsize`. Set `generateGlyphs: true` on the font used for inputs and text that changes at runtime. DuskGPU currently has one active glyph atlas, so only one font may set that flag. `defaultFont` chooses the fallback for static captions; when omitted, the loader chooses the first named font without `generateGlyphs`. A style's `font` applies to its text controls, and a button, label, combo, or input can override it with its own `font` name. Input fonts must refer to the glyph font. Static labels, button captions, and combo items are rasterized using their selected font; labels changed with `setLabelText` use the glyph atlas. Pass `document.defaultFont` to `prepareStaticText` after loading.
+```cpp
+auto loaded = loadUIJson(ui, "assets/ui/demo.json", {.renderer = &renderer});
+if (!loaded) throw std::runtime_error(loaded.error);
+const auto &resources = loaded.document;
 
-An optional `scenarios` array on a child limits it to matching `JsonLoadOptions::scenario` values. The loader checks fields and references in skipped components as well. The demo uses this to keep its five examples in one [demo.json](../assets/ui/demo.json). Its windows are defined in JSON with `placement.visible: false`; action handlers show or hide them by named element ID.
+auto menu = ui.createView("MainMenu");
+auto root = ui.rootContainer(menu);
+auto open = ui.createButton("Open", 11);
+ui.setButtonStyle(open, resources.styles.at("button"));
+auto placed = ui.addButton(root, open, Layer::Inner,
+                           {0, 0, 120, 40, Alignment::Center, Alignment::Center});
+if (!placed) throw std::runtime_error("Could not attach Open button");
+ui.changeView(menu); // The application chooses the initial view.
+```
+
+See [views.cpp](../src/demo/views.cpp) for the complete demo setup. It chooses demo scenarios in code, creates windows with `placement.visible = false`, and keeps their `ElementId` handles for action handlers to show or hide them. Styles accept RGBA arrays for `normal`, `hover`, `pressed`, `focused`, `disabled`, and `text`; backgrounds support `solid`, `texture`, and `nine_slice`. The `fonts` object maps names to a font file `path` and positive `fontsize`. Set `generateGlyphs: true` on the font used for inputs and text that changes at runtime. DuskGPU currently has one active glyph atlas, so only one font may set that flag. `defaultFont` chooses the fallback for static captions; when omitted, the loader chooses the first named font without `generateGlyphs`. Pass `document.defaultFont` to `prepareStaticText` after loading.
 
 ## Geometry and ownership
 
-The active view's root fills the logical viewport. A nested container uses its placement width and height; `setContainerSize` updates both the container and its placement. `setFollowParentResize(container, true)` makes a nested container grow or shrink by the change in its parent's available width and height. Its initial size is the baseline when it is attached or the option is enabled. Inner children follow the parent's content area; outer children follow its outer area. Size limits still apply. Disabling the option keeps the current size, and an explicit size or placement change starts a new baseline. In JSON, set `"follow_parent_resize": true` on the child container. Inner children align within the content rectangle, move with scrolling, and clip to content. Outer children align within the outer rectangle, render after inner children, and keep the ancestor clip. Offsets use leading or trailing edges; Center ignores the offset. Layout is absolute and uses floating point logical coordinates. Submission scales geometry and scissor rectangles to the target pixel dimensions. DuskGPU's glyph atlas remains at its chosen font pixel size, so choose a font size appropriate for the target display density.
+The active view's root fills the logical viewport. A nested container uses its placement width and height; `setContainerSize` updates both the container and its placement. `setFollowParentResize(container, true)` makes a nested container grow or shrink by the change in its parent's available width and height. Its initial size is the baseline when it is attached or the option is enabled. Inner children follow the parent's content area; outer children follow its outer area. Size limits still apply. Disabling the option keeps the current size, and an explicit size or placement change starts a new baseline. Inner children align within the content rectangle, move with scrolling, and clip to content. Outer children align within the outer rectangle, render after inner children, and keep the ancestor clip. Offsets use leading or trailing edges; Center ignores the offset. Layout is absolute and uses floating point logical coordinates. Submission scales geometry and scissor rectangles to the target pixel dimensions. DuskGPU's glyph atlas remains at its chosen font pixel size, so choose a font size appropriate for the target display density.
 
 Each component can be attached once. An element owns its attached component. Removing an element cascades through nested containers and their controls. A view owns its root and is destroyed with it. Unattached components are owned by the context until context destruction; attach them promptly. An attached root cannot be destroyed directly; use `destroyView`. Each container has separate ordered buffers of 16 inner and 16 outer elements. `add` returns `Error::Capacity` on overflow. No child is dropped silently.
 

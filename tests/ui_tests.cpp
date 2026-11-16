@@ -1,5 +1,6 @@
 #include <duskui/ui.hpp>
 #include <duskui/ui_json.hpp>
+#include "../src/demo/views.hpp"
 #undef NDEBUG
 #include <cassert>
 #include <cmath>
@@ -13,180 +14,28 @@ static void jsonLoadingTests() {
   namespace fs = std::filesystem;
   auto path = fs::temp_directory_path() /
               ("duskui-json-" + std::to_string(SDL_GetTicksNS()) + ".json");
-  auto load = [&](std::string_view source, JsonLoadOptions options = {}) {
+  auto load = [&](std::string_view source) {
     std::ofstream out(path, std::ios::binary);
     out << source;
     out.close();
     UIContext ui;
-    return loadUIJson(ui, path, options);
+    auto loaded = loadUIJson(ui, path);
+    assert(!ui.activeView().valid());
+    return loaded;
   };
-  constexpr auto valid = R"({
-    "styles": {
-      "panel": {"background":{"type":"solid","color":[0.2,0.3,0.4,1]},
-                "text":[0.6,0.7,0.8,1]},
-      "button": {"hover":[0.3,0.4,0.5,1]}
-    },
-    "initial_view":"menu",
-    "views":[
-      {"id":"menu","name":"Ménu","children":[
-        {"id":"panel1","type":"container","style":"panel",
-         "placement":{"x":10,"y":10,"width":200,"height":150},
-         "margins":[10,0,10,0],"scrollable":true,
-         "follow_parent_resize":true,"children":[
-          {"id":"go","type":"button","style":"button","text":"Go",
-           "action":77,"placement":{"x":0,"y":0,"width":80,"height":30}},
-          {"id":"caption","type":"label","style":"panel","text":"Hello",
-           "placement":{"x":0,"y":35,"width":80,"height":25}},
-          {"id":"entry","type":"input","placeholder":"Type","action":78,
-           "placement":{"x":0,"y":65,"width":80,"height":30}},
-          {"id":"choice","type":"combo","items":["One","Two","Three"],
-           "action":79,"visible_lines":2,
-           "placement":{"x":0,"y":100,"width":80,"height":30}}
-         ]},
-        {"id":"only_other","type":"label","text":"skip",
-         "scenarios":[1],"placement":{"x":0,"y":0,"width":20,"height":20}}
-      ]},
-      {"id":"game","name":"Game","children":[]}
-    ]
-  })";
-  {
-    std::ofstream out(path, std::ios::binary);
-    out << valid;
-    out.close();
-    UIContext ui;
-    auto result = loadUIJson(ui, path);
-    assert(result && result.document.views.size() == 2);
-    assert(ui.activeView() == result.document.views.at("menu"));
-    auto panel = result.document.containers.at("panel1");
-    assert(ui.container(panel)->scrollable);
-    assert(ui.container(panel)->followParentResize);
-    assert(ui.container(panel)->margins.left == 10);
-    assert(!result.document.elements.contains("only_other"));
-    assert(ui.button(result.document.buttons.at("go"))->actionId == 77);
-    assert(ui.input(result.document.inputs.at("entry"))->actionId == 78);
-    assert(ui.combo(result.document.combos.at("choice"))->actionId == 79);
-    assert(ui.combo(result.document.combos.at("choice"))->visibleLines == 2);
-    assert(near(ui.label(result.document.labels.at("caption"))->color.red(), .6f));
-    ui.update();
-    auto *button = ui.element(result.document.elements.at("go"));
-    assert(near(button->rect.x, 20) && near(button->rect.y, 20));
-    SDL_Event down{};
-    down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
-    down.button.button = SDL_BUTTON_LEFT;
-    down.button.x = 25;
-    down.button.y = 25;
-    SDL_Event up = down;
-    up.type = SDL_EVENT_MOUSE_BUTTON_UP;
-    assert(ui.processEvent(down));
-    ui.processEvent(up);
-    auto events = ui.drainEvents();
-    bool actionFound = false;
-    bool focusAction = false;
-    for (const auto &event : events)
-      actionFound |= event.type == UIEventType::Click && event.actionId == 77;
-    for (const auto &event : events)
-      focusAction |= event.type == UIEventType::FocusGained &&
-                     event.actionId == 77;
-    assert(actionFound && focusAction);
-    down.button.y = 90;
-    up.button.y = 90;
-    assert(ui.processEvent(down));
-    ui.processEvent(up);
-    SDL_Event enter{};
-    enter.type = SDL_EVENT_KEY_DOWN;
-    enter.key.key = SDLK_RETURN;
-    assert(ui.processEvent(enter));
-    auto submitted = ui.drainEvents();
-    bool inputAction = false;
-    for (const auto &event : submitted)
-      inputAction |= event.type == UIEventType::Submit && event.actionId == 78;
-    assert(inputAction);
-    down.button.y = 125;
-    up.button.y = 125;
-    assert(ui.processEvent(down));
-    ui.processEvent(up);
-    down.button.y = 195;
-    up.button.y = 195;
-    assert(ui.processEvent(down));
-    ui.processEvent(up);
-    auto selected = ui.drainEvents();
-    bool comboAction = false;
-    for (const auto &event : selected)
-      comboAction |= event.type == UIEventType::ValueChanged &&
-                     event.actionId == 79;
-    assert(comboAction);
-  }
-  assert(load(valid, {.scenario = 1}).document.elements.contains("only_other"));
-  assert(!load("{ invalid").error.empty());
-  assert(!load(R"({"views":[],"views":[]})").error.empty());
-  assert(!load(R"({"initial_view":"v","views":[{"id":"v","typo":true}]})").error.empty());
-  assert(!load(R"({"initial_view":"missing","views":[{"id":"one"}]})").error.empty());
-  assert(!load(R"({"initial_view":"v","views":[{"id":"v","children":[
-    {"id":"x","type":"button","style":"missing","text":"x",
-     "placement":{"x":0,"y":0,"width":10,"height":10}}
-  ]}]})").error.empty());
-  assert(!load(R"({"initial_view":"v","views":[{"id":"v","children":[
-    {"id":"skipped","type":"button","style":"missing","text":"x",
-     "scenarios":[1],"placement":{"x":0,"y":0,"width":10,"height":10}}
-  ]}]})").error.empty());
-  assert(!load(R"({"initial_view":"v","views":[{"id":"v","children":[
-    {"id":"x","type":"image","sprite":"missing",
-     "placement":{"x":0,"y":0,"width":10,"height":10}}
-  ]}]})").error.empty());
+  auto valid = load(R"({"styles":{
+    "panel":{"background":{"type":"solid","color":[0.2,0.3,0.4,1]}},
+    "button":{"hover":[0.3,0.4,0.5,1]}}})");
+  assert(valid && valid.document.styles.size() == 2);
+  assert(load("{}"));
+  assert(!load("{ invalid"));
+  assert(!load(R"({"views":[]})"));
+  assert(!load(R"({"initial_view":"menu"})"));
+  assert(!load(R"({"styles":{"bad":{"font":"missing"}}})"));
+  assert(!load(R"({"styles":{"bad":{"normal":[1,2,3,4]}}})"));
+  assert(!load(R"({"fonts":{"f":{"path":"font.ttf","fontsize":0}}})"));
   assert(!load(R"({"sprites":{"image":{"definition":"missing.json",
-    "animation":"idle"}},"initial_view":"v","views":[{"id":"v"}]})").error.empty());
-  assert(load(R"({"fonts":{"f":{"path":"font.ttf","fontsize":0}},
-    "initial_view":"v","views":[{"id":"v"}]})").error.find("fontsize") != std::string::npos);
-  assert(load(R"({"fonts":{"f":{"path":"font.ttf","fontsize":22,
-    "generateGlyphs":"yes"}},"initial_view":"v","views":[{"id":"v"}]})")
-             .error.find("generateGlyphs") != std::string::npos);
-  assert(load(R"({"fonts":{"a":{"path":"a.ttf","fontsize":18,"generateGlyphs":true},
-    "b":{"path":"b.ttf","fontsize":20,"generateGlyphs":true}},
-    "initial_view":"v","views":[{"id":"v"}]})")
-             .error.find("only one font") != std::string::npos);
-  assert(load(R"({"fonts":{"f":{"path":"font.ttf","fontsize":22,
-    "unknown":true}},"initial_view":"v","views":[{"id":"v"}]})")
-             .error.find("unknown") != std::string::npos);
-  assert(load(R"({"styles":{"caption":{"font":"missing"}},
-    "initial_view":"v","views":[{"id":"v"}]})")
-             .error.find("unknown font") != std::string::npos);
-  assert(load(R"({"initial_view":"v","views":[{"id":"v","children":[
-    {"id":"caption","type":"label","font":"missing","text":"x",
-     "placement":{"x":0,"y":0,"width":20,"height":20}}
-  ]}]})").error.find("unknown font") != std::string::npos);
-  assert(!load(R"({"initial_view":"v","views":[{"id":"v","children":[
-    {"id":"x","type":"label","text":"x",
-     "placement":{"x":0,"y":0,"width":-1,"height":10}}
-  ]}]})").error.empty());
-  assert(!load(R"({"initial_view":"v","views":[{"id":"v","children":[
-    {"id":"same","type":"label","text":"a",
-     "placement":{"x":0,"y":0,"width":10,"height":10}},
-    {"id":"same","type":"label","text":"b",
-     "placement":{"x":0,"y":0,"width":10,"height":10}}
-  ]}]})").error.empty());
-  assert(!load(R"({"initial_view":"v","views":[{"id":"v","children":[
-    {"id":"x","type":"button","text":"x","action":-1,
-     "placement":{"x":0,"y":0,"width":10,"height":10}}
-  ]}]})").error.empty());
-  assert(load(R"({"initial_view":"v","views":[{"id":"v","children":[
-    {"id":"x","type":"container","follow_parent_resize":"yes",
-     "placement":{"x":0,"y":0,"width":10,"height":10}}
-  ]}]})").error.find("follow_parent_resize") != std::string::npos);
-  {
-    std::ofstream out(path, std::ios::binary);
-    out << R"({"initial_view":"v","views":[{"id":"v","action":91}]})";
-    out.close();
-    UIContext ui;
-    assert(loadUIJson(ui, path));
-    SDL_Event escape{};
-    escape.type = SDL_EVENT_KEY_DOWN;
-    escape.key.key = SDLK_ESCAPE;
-    assert(ui.processEvent(escape));
-    auto events = ui.drainEvents();
-    assert(events.size() == 1 &&
-           events[0].type == UIEventType::CloseRequested &&
-           events[0].actionId == 91);
-  }
+    "animation":"idle"}}})"));
   fs::remove(path);
   UIContext missing;
   assert(!loadUIJson(missing, path));
@@ -201,17 +50,18 @@ static void demoJsonLoadingTest() {
     auto loaded = loadUIJson(
         ui, root / "assets/ui/demo.json",
         {.renderer = &gpu.renderer(),
-         .spriteDirectory = DUSKUI_TEST_SPRITE_ROOT,
-         .scenario = 0});
+         .spriteDirectory = DUSKUI_TEST_SPRITE_ROOT});
     assert(loaded && loaded.document.resources.size() == 2);
     assert(loaded.document.fonts.size() == 2);
     assert(loaded.document.defaultFont == loaded.document.fonts.at("myfont22"));
     assert(loaded.document.glyphFont == loaded.document.fonts.at("myfont18"));
     assert(ui.style(loaded.document.styles.at("button"))->font ==
            loaded.document.fonts.at("myfont22"));
-    assert(ui.label(loaded.document.labels.at("button_status"))->font ==
+    auto views = demo::buildViews(ui, loaded.document, 0);
+    assert(ui.activeView() == views.views.at("menu"));
+    assert(ui.label(views.labels.at("button_status"))->font ==
            loaded.document.glyphFont);
-    assert(ui.input(loaded.document.inputs.at("components_input"))->font ==
+    assert(ui.input(views.inputs.at("components_input"))->font ==
            loaded.document.glyphFont);
     auto small = ui.createLabel("Font size check");
     auto large = ui.createLabel("Font size check");
@@ -225,30 +75,38 @@ static void demoJsonLoadingTest() {
                .getHeight() <
            gpu.renderer().texts().accessText(ui.label(large)->rasterizedText)
                .getHeight());
-    assert(loaded.document.views.size() == 2);
-    assert(loaded.document.elements.contains("basic_window"));
-    assert(ui.container(loaded.document.containers.at("components_nested_panel"))
+    assert(views.views.size() == 2);
+    assert(views.elements.contains("basic_window"));
+    assert(ui.container(views.containers.at("components_nested_panel"))
                ->followParentResize);
-    assert(ui.setContainerSize(loaded.document.containers.at("components_window"),
+    assert(ui.setContainerSize(views.containers.at("components_window"),
                                750, 550));
-    assert(ui.changeView(loaded.document.views.at("game")));
+    assert(ui.changeView(views.views.at("game")));
     ui.update();
-    assert(near(ui.container(loaded.document.containers.at("components_nested_panel"))
+    assert(near(ui.container(views.containers.at("components_nested_panel"))
                     ->outer.w, 670));
-    assert(!loaded.document.elements.contains("inventory_window"));
-    assert(!ui.element(loaded.document.elements.at("basic_window"))
+    assert(!views.elements.contains("inventory_window"));
+    assert(!ui.element(views.elements.at("basic_window"))
                 ->placement.visible);
-    assert(ui.button(loaded.document.buttons.at("open_example"))->actionId == 11);
-    assert(ui.element(loaded.document.elements.at("gameplay_image"))
+    assert(ui.button(views.buttons.at("open_example"))->actionId == 11);
+    assert(ui.element(views.elements.at("gameplay_image"))
                ->component.type == ComponentType::Image);
-    assert(ui.image(loaded.document.images.at("gameplay_image")));
+    assert(ui.image(views.images.at("gameplay_image")));
+    for (int scenario = 1; scenario <= 4; ++scenario) {
+      auto mounted = demo::buildViews(ui, loaded.document, scenario);
+      assert(ui.activeView() == mounted.views.at("menu"));
+      assert(mounted.elements.contains(scenario == 1 ? "inventory_window" :
+                                             scenario == 2 ? "hud_panel_0" :
+                                             scenario == 3 ? "alignment_gallery" :
+                                                             "main_input"));
+      ui.update();
+    }
   }
   {
     auto path = std::filesystem::temp_directory_path() /
                 ("duskui-font-error-" + std::to_string(SDL_GetTicksNS()) + ".json");
     std::ofstream out(path);
-    out << R"({"fonts":{"missing":{"path":"missing-font.ttf","fontsize":18}},
-      "initial_view":"v","views":[{"id":"v"}]})";
+    out << R"({"fonts":{"missing":{"path":"missing-font.ttf","fontsize":18}}})";
     out.close();
     UIContext ui;
     auto result = loadUIJson(ui, path, {.renderer = &gpu.renderer()});
