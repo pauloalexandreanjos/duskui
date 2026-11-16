@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_subdirectory(external/duskgpu)
-add_library(duskui_ui STATIC src/ui.cpp src/ui_json.cpp)
+add_library(duskui_ui STATIC src/ui.cpp src/ui_json.cpp src/json_value.cpp)
 add_library(DuskUI::UI ALIAS duskui_ui)
 target_include_directories(duskui_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(duskui_ui PUBLIC DuskGPU::DuskGPU)
@@ -32,10 +32,18 @@ duskui_demo(duskui_multiple_views 2)
 duskui_demo(duskui_alignment_gallery 3)
 duskui_demo(duskui_input_demo 4)
 
+add_executable(duskui_style_creator src/style_creator/sdl_main.cpp)
+target_compile_definitions(duskui_style_creator PRIVATE
+  DUSKUI_ASSET_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
+  DUSKUI_SPRITE_ROOT="${CMAKE_CURRENT_BINARY_DIR}/sprites")
+target_include_directories(duskui_style_creator PRIVATE src)
+target_link_libraries(duskui_style_creator PRIVATE duskui_ui)
+
 enable_testing()
 add_executable(duskui_tests tests/ui_tests.cpp)
 target_compile_definitions(duskui_tests PRIVATE
   DUSKUI_TEST_ASSET_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
   DUSKUI_TEST_SPRITE_ROOT="${CMAKE_CURRENT_BINARY_DIR}/sprites")
 target_link_libraries(duskui_tests PRIVATE duskui_demo_views)
+target_include_directories(duskui_tests PRIVATE src)
 add_test(NAME duskui_core COMMAND duskui_tests)

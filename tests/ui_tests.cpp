@@ -1,6 +1,7 @@
 #include "../src/demo/views.hpp"
 #include <duskui/ui.hpp>
 #include <duskui/ui_json.hpp>
+#include "json_value.hpp"
 #undef NDEBUG
 #include <cassert>
 #include <cmath>
@@ -10,6 +11,20 @@
 using namespace dusk;
 using namespace dusk::ui;
 static bool near(float a, float b) { return std::abs(a - b) < .001f; }
+static void jsonRoundTripTest() {
+  std::ifstream source(std::filesystem::path(DUSKUI_TEST_ASSET_ROOT) /
+                       "assets/ui/demo.json", std::ios::binary);
+  std::string contents((std::istreambuf_iterator<char>(source)), {});
+  detail::JsonValue original, restored;
+  detail::JsonParser input(contents);
+  assert(input.parse(original));
+  auto serialized = detail::serializeJson(original);
+  detail::JsonParser output(serialized);
+  assert(output.parse(restored));
+  assert(detail::serializeJson(restored) == serialized);
+  assert(original.object()->at("styles").object()->at("button").object()->size() ==
+         restored.object()->at("styles").object()->at("button").object()->size());
+}
 static void jsonLoadingTests() {
   namespace fs = std::filesystem;
   auto path = fs::temp_directory_path() /
@@ -59,6 +74,13 @@ static void demoJsonLoadingTest() {
                              {.renderer = &gpu.renderer(),
                               .spriteDirectory = DUSKUI_TEST_SPRITE_ROOT});
     assert(loaded && loaded.document.resources.size() == 2);
+    UIContext secondContext;
+    auto second = loadUIJson(secondContext, root / "assets/ui/demo.json",
+                             {.renderer = &gpu.renderer(),
+                              .spriteDirectory = DUSKUI_TEST_SPRITE_ROOT,
+                              .resourcePrefix = "second-document-"});
+    assert(second && second.document.fonts.size() == 2 &&
+           second.document.resources.size() == 2);
     assert(loaded.document.fonts.size() == 2);
     assert(loaded.document.defaultFont == loaded.document.fonts.at("myfont22"));
     assert(loaded.document.glyphFont == loaded.document.fonts.at("myfont18"));
@@ -1029,5 +1051,6 @@ int main() {
   disabledButtonTests();
   imageElementTests();
   demoJsonLoadingTest();
+  jsonRoundTripTest();
   std::cout << "DuskUI core tests passed\n";
 }

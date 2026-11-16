@@ -11,6 +11,9 @@ struct JsonLoadOptions {
   // Sprite definition paths in the JSON are relative to this directory when
   // provided, otherwise relative to the UI JSON file.
   std::filesystem::path spriteDirectory;
+  // Prefix renderer-owned font and sprite names when loading multiple UI files
+  // into the same renderer. Names in JsonDocument remain unchanged.
+  std::string resourcePrefix;
 };
 
 struct JsonDocument {

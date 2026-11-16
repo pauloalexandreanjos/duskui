@@ -12,6 +12,7 @@ A UI JSON file defines resources and reusable styles. Views, elements, placement
 | `styles` | object | Styles grouped by component type. Optional. |
 
 Unknown fields are errors. `loadUIJson` returns font IDs, resource IDs, and style IDs in `JsonDocument`. A renderer is required when `fonts` or `sprites` contains entries.
+Use `JsonLoadOptions::resourcePrefix` when loading multiple files into the same renderer; document names are unchanged while renderer names stay unique.
 
 ## Fonts and sprites
 
