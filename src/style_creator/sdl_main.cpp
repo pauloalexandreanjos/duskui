@@ -112,6 +112,10 @@ struct App {
   UIContext ui;
   FontId chromeFont = INVALID_FONT;
   ResourceId placeholder{}, builtinPlaceholder{};
+  ResourceId sourcePreviewResource{}, sourcePreviewFor{};
+  Rect sourcePreviewFrame{};
+  ImageId sliceSourceImage{};
+  std::array<ContainerId, 4> sliceGuides{};
   JsonDocument document;
   JsonValue root{JsonValue::Object{}};
   fs::path path;
@@ -138,7 +142,7 @@ struct App {
   size_t fontPage = 0, spritePage = 0;
   std::shared_ptr<PickerState> pickerState = std::make_shared<PickerState>();
   Uint64 lastTick = 0;
-  StyleId dark{}, panel{}, field{}, accent{}, selectedStyle{}, red{};
+  StyleId dark{}, panel{}, field{}, accent{}, selectedStyle{}, red{}, sliceGuide{};
 
   static void dialogCallback(void *userdata, const char *const *files, int) {
     std::unique_ptr<DialogRequest> request(static_cast<DialogRequest *>(userdata));
@@ -248,6 +252,7 @@ struct App {
     accent = solid(Color(.14f, .38f, .54f, 1));
     selectedStyle = solid(Color(.19f, .42f, .60f, 1));
     red = solid(Color(.48f, .18f, .18f, 1));
+    sliceGuide = solid(Color(1.f, .43f, .12f, 1));
     buildPicker();
     ui.changeView(picker);
     return true;
@@ -653,51 +658,125 @@ struct App {
       }
     }
   }
+  void updateSliceGuides(const NineSlice &slice) {
+    const Image *image = ui.image(sliceSourceImage);
+    const Element *imageElement = image ? ui.element(image->placement) : nullptr;
+    if (!imageElement || sourcePreviewFrame.w <= 0 || sourcePreviewFrame.h <= 0)
+      return;
+    const Placement &imagePlacement = imageElement->placement;
+    const float imageX = imagePlacement.x, imageY = imagePlacement.y;
+    const float imageW = imagePlacement.width, imageH = imagePlacement.height;
+    const float scaleX = imageW / sourcePreviewFrame.w;
+    const float scaleY = imageH / sourcePreviewFrame.h;
+    const float left = std::clamp(slice.left, 0.f, sourcePreviewFrame.w);
+    const float right = std::clamp(slice.right, 0.f, sourcePreviewFrame.w - left);
+    const float top = std::clamp(slice.top, 0.f, sourcePreviewFrame.h);
+    const float bottom = std::clamp(slice.bottom, 0.f, sourcePreviewFrame.h - top);
+    auto guidePosition = [](float position, float origin, float length) {
+      return std::clamp(position - 1.f, origin,
+                        origin + std::max(0.f, length - 2.f));
+    };
+    const std::array<Placement, 4> positions{
+        p(guidePosition(imageX + left * scaleX, imageX, imageW), imageY, 2, imageH),
+        p(guidePosition(imageX + (sourcePreviewFrame.w - right) * scaleX,
+                        imageX, imageW), imageY, 2, imageH),
+        p(imageX, guidePosition(imageY + top * scaleY, imageY, imageH), imageW, 2),
+        p(imageX, guidePosition(imageY + (sourcePreviewFrame.h - bottom) * scaleY,
+                                imageY, imageH), imageW, 2)};
+    for (size_t i = 0; i < sliceGuides.size(); ++i)
+      if (auto *guide = ui.container(sliceGuides[i]))
+        ui.setPlacement(guide->placement, positions[i]);
+  }
+  void buildNineSliceSource(ContainerId stage, const Style &style) {
+    label(stage, "Source sprite and slice lines", 20, 12, 500, 32);
+    auto sourcePanel = box(stage, 20, 50, 504, 230, panel);
+    const Resource *resource = ui.resource(style.nineSlice.resource);
+    const SpriteFrame *frame = resource ? resource->spriteState.currentFrame() : nullptr;
+    if (!frame || frame->source.w <= 0 || frame->source.h <= 0) {
+      label(sourcePanel, "Sprite preview unavailable", 120, 95, 300, 36);
+      return;
+    }
+    if (sourcePreviewFor != style.nineSlice.resource ||
+        !sourcePreviewResource.valid()) {
+      try {
+        auto &sprite = gpu.renderer().sprites().access(resource->sprite);
+        sourcePreviewResource = ui.createResource(sprite.textureId(), frame->source);
+        sourcePreviewFor = style.nineSlice.resource;
+        sourcePreviewFrame = frame->source;
+      } catch (...) {
+        label(sourcePanel, "Sprite preview unavailable", 120, 95, 300, 36);
+        return;
+      }
+    }
+    const float scale = std::min(480.f / sourcePreviewFrame.w,
+                                 210.f / sourcePreviewFrame.h);
+    const float imageW = sourcePreviewFrame.w * scale;
+    const float imageH = sourcePreviewFrame.h * scale;
+    const float imageX = (504.f - imageW) * .5f;
+    const float imageY = (230.f - imageH) * .5f;
+    sliceSourceImage = ui.createImage(sourcePreviewResource);
+    ui.addImage(sourcePanel, sliceSourceImage, Layer::Inner,
+                p(imageX, imageY, imageW, imageH));
+    for (size_t i = 0; i < sliceGuides.size(); ++i)
+      sliceGuides[i] = box(sourcePanel, imageX, imageY,
+                           i < 2 ? 2 : imageW, i < 2 ? imageH : 2, sliceGuide);
+    updateSliceGuides(style.nineSlice);
+  }
   void buildPreview(ContainerId parent) {
+    sliceSourceImage = {};
+    sliceGuides = {};
     auto *def = selectedDefinition();
     if (!def) { label(parent, "Create a style to begin", 46, 80, 500, 40); return; }
     StyleId sid = document.styles.at(selected.category).at(selected.name);
     auto category = selected.category;
     label(parent, "Preview", 28, 20, 420, 36);
-    auto stage = box(parent, 28, 72, 544, 420, field);
+    bool nineSlice = string(*def, "type") == "nine_slice";
+    auto stage = box(parent, 28, 72, 544, nineSlice ? 590 : 420, field);
+    float resultOffset = nineSlice ? 240.f : 0.f;
+    if (nineSlice) {
+      buildNineSliceSource(stage, *ui.style(sid));
+      label(stage, "Result", 20, 294, 300, 32);
+    }
     if (category == "button") {
       auto id = ui.createButton("Example button", 0);
       ui.setButtonStyle(id, sid);
       ui.setButtonFont(id, ui.style(sid)->font);
-      ui.addButton(stage, id, Layer::Inner, p(122, 165, 300, 68));
+      ui.addButton(stage, id, Layer::Inner, p(122, 165 + resultOffset, 300, 68));
     } else if (category == "label") {
       auto id = ui.createLabel("Example label");
       ui.setLabelStyle(id, sid);
       ui.setLabelFont(id, ui.style(sid)->font);
-      ui.addLabel(stage, id, Layer::Inner, p(112, 176, 320, 60));
+      ui.addLabel(stage, id, Layer::Inner, p(112, 176 + resultOffset, 320, 60));
     } else if (category == "input") {
       auto id = ui.createInput("Type here");
       ui.setInputStyle(id, sid);
       ui.setInputFont(id, document.glyphFont == INVALID_FONT ? chromeFont : document.glyphFont);
-      ui.addInput(stage, id, Layer::Inner, p(112, 176, 320, 52));
+      ui.addInput(stage, id, Layer::Inner, p(112, 176 + resultOffset, 320, 52));
     } else if (category == "combo") {
       auto id = ui.createCombo({"First option", "Second option", "Third option"}, 0);
       ui.setComboStyle(id, sid);
       ui.setComboFont(id, ui.style(sid)->font);
-      ui.addCombo(stage, id, Layer::Inner, p(112, 176, 320, 52));
+      ui.addCombo(stage, id, Layer::Inner, p(112, 176 + resultOffset, 320, 52));
     } else if (category == "image") {
       if (placeholder.valid()) {
         auto sample = ui.createImage(placeholder);
         ui.setImageStyle(sample, sid);
-        ui.addImage(stage, sample, Layer::Inner, p(118, 88, 150, 260));
+        ui.addImage(stage, sample, Layer::Inner,
+                    p(118, nineSlice ? 342 : 88, 150, nineSlice ? 200 : 260));
         auto reference = ui.createImage(placeholder);
-        ui.addImage(stage, reference, Layer::Inner, p(290, 88, 135, 260));
-        label(stage, "Styled", 118, 356, 150, 32);
-        label(stage, "Placeholder", 290, 356, 180, 32);
-      } else label(stage, "Example image", 150, 176, 260, 48);
+        ui.addImage(stage, reference, Layer::Inner,
+                    p(290, nineSlice ? 342 : 88, 135, nineSlice ? 200 : 260));
+        label(stage, "Styled", 118, nineSlice ? 548 : 356, 150, 32);
+        label(stage, "Placeholder", 290, nineSlice ? 548 : 356, 180, 32);
+      } else label(stage, "Example image", 150, 176 + resultOffset, 260, 48);
     } else if (category == "scrollbar") {
-      auto sample = box(stage, 132, 82, 280, 260, panel);
+      auto sample = box(stage, 132, 82 + resultOffset, 280, 260, panel);
       ui.setScrollable(sample, true);
       ui.setScrollbarStyles(sample, sid, sid);
       for (int i = 0; i < 10; ++i)
         label(sample, "Scrollable row " + std::to_string(i + 1), 12, float(i * 44), 220, 30);
     } else {
-      auto sample = box(stage, 112, 105, 320, 210, sid);
+      auto sample = box(stage, 112, 105 + resultOffset, 320, 210, sid);
       label(sample, category == "window" ? "Example window" : "Example container",
             20, 22, 280, 34);
     }
@@ -908,6 +987,9 @@ struct App {
     }
     (*a)[prop.index] = value(*n);
     makeStyle(selected);
+    if (prop.key == "slice")
+      updateSliceGuides(ui.style(document.styles.at(selected.category)
+                                      .at(selected.name))->nineSlice);
     dirty = true;
     status = "Unsaved changes";
   }

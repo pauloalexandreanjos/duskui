@@ -1,4 +1,12 @@
 {
+  "defaultFont": "body",
+  "fonts": {
+    "body": {
+      "fontsize": 18,
+      "generateGlyphs": false,
+      "path": "../../external/duskgpu/assets/AvQest.ttf"
+    }
+  },
   "sprites": {
     "duskui-new-window-skin": {
       "animation": "idle",
@@ -6,10 +14,18 @@
     }
   },
   "styles": {
+    "button": {
+      "Standard Button": {
+        "color": [1, 1, 0, 1],
+        "font": "body",
+        "textColor": [0, 0, 0, 1],
+        "type": "solid"
+      }
+    },
     "window": {
       "Frame": {
-        "dest": [0, 0, 100, 0],
-        "slice": [10, 10, 100, 10],
+        "dest": [15, 15, 40, 15],
+        "slice": [15, 15, 40, 15],
         "sprite": "duskui-new-window-skin",
         "type": "nine_slice"
       }

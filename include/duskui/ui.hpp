@@ -396,6 +396,7 @@ public:
   const Label *label(LabelId id) const { return labels_.tryGet(id); }
   const Style *style(StyleId id) const { return styles_.tryGet(id); }
   const Image *image(ImageId id) const { return images_.tryGet(id); }
+  const Resource *resource(ResourceId id) const { return resources_.tryGet(id); }
   const Input *input(InputId id) const { return inputs_.tryGet(id); }
   const Combo *combo(ComboId id) const { return combos_.tryGet(id); }
   uint64_t layoutPasses() const { return layoutPasses_; }
