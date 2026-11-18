@@ -44,7 +44,8 @@ constexpr uint32_t openAction = 1, browseAction = 2, saveAction = 3,
                    applySpriteAction = 15, newSpriteAction = 16,
                    deleteSpriteAction = 17, fontPreviousAction = 18,
                    fontNextAction = 19, spritePreviousAction = 20,
-                   spriteNextAction = 21, newProjectAction = 22;
+                   spriteNextAction = 21, newProjectAction = 22,
+                   browseSpriteAction = 23;
 constexpr uint32_t styleActionBase = 1000, propertyActionBase = 2000,
                    typeAction = 3000, spriteAction = 3001, fontAction = 3002,
                    categoryAction = 3003, glyphAction = 3005,
@@ -52,6 +53,7 @@ constexpr uint32_t styleActionBase = 1000, propertyActionBase = 2000,
                    spriteListActionBase = 5000;
 
 JsonValue value(std::string s) { return JsonValue{std::move(s)}; }
+JsonValue value(const char *s) { return JsonValue{std::string(s)}; }
 JsonValue value(double n) { return JsonValue{n}; }
 JsonValue value(bool b) { return JsonValue{b}; }
 JsonValue::Object &object(JsonValue &v) { return *v.object(); }
@@ -96,9 +98,14 @@ std::vector<std::string> sortedKeys(const JsonValue::Object &o) {
 }
 struct Selection { std::string category, name; };
 struct Property { std::string key; int index = -1; InputId input{}; };
-struct PickerChoice { std::string path; bool create; };
+enum class DialogKind { OpenProject, NewProject, SpriteDefinition };
+struct PickerChoice { std::string path; DialogKind kind; };
 struct PickerState { std::mutex mutex; std::optional<PickerChoice> choice; };
-struct DialogRequest { std::shared_ptr<PickerState> state; bool create; };
+struct DialogRequest { std::shared_ptr<PickerState> state; DialogKind kind; };
+struct SpriteDefinitionInfo {
+  std::string textureName;
+  std::vector<std::string> animations;
+};
 
 struct App {
   GraphicsContext gpu;
@@ -110,7 +117,11 @@ struct App {
   fs::path path;
   ViewId picker{}, editor{};
   InputId pathInput{}, newNameInput{}, fontNameInput{}, fontPathInput{}, fontSizeInput{};
-  InputId spriteNameInput{}, spriteDefinitionInput{}, spriteAnimationInput{};
+  InputId spriteNameInput{};
+  ComboId spriteAnimationCombo{};
+  fs::path spriteDraftPath;
+  std::string spriteDraftName, spriteDraftAnimation;
+  std::vector<std::string> spriteDraftAnimations;
   LabelId modalStatusLabel{};
   ComboId newCategoryCombo{}, typeCombo{}, spriteCombo{}, fontCombo{}, glyphCombo{}, defaultFontCombo{};
   std::vector<Property> properties;
@@ -133,20 +144,27 @@ struct App {
     std::unique_ptr<DialogRequest> request(static_cast<DialogRequest *>(userdata));
     if (files && files[0]) {
       std::lock_guard lock(request->state->mutex);
-      request->state->choice = PickerChoice{files[0], request->create};
+      request->state->choice = PickerChoice{files[0], request->kind};
     }
   }
   void browse() {
     static const SDL_DialogFileFilter filter[] = {{"UI JSON", "json"}};
-    auto *request = new DialogRequest{pickerState, false};
+    auto *request = new DialogRequest{pickerState, DialogKind::OpenProject};
     SDL_ShowOpenFileDialog(dialogCallback, request,
         gpu.getDevice().getWindow(gpu.windowId()).pointer(), filter, 1, nullptr, false);
   }
   void browseNewProject() {
     static const SDL_DialogFileFilter filter[] = {{"UI JSON", "json"}};
-    auto *request = new DialogRequest{pickerState, true};
+    auto *request = new DialogRequest{pickerState, DialogKind::NewProject};
     SDL_ShowSaveFileDialog(dialogCallback, request,
         gpu.getDevice().getWindow(gpu.windowId()).pointer(), filter, 1, nullptr);
+  }
+  void browseSpriteDefinition() {
+    static const SDL_DialogFileFilter filter[] = {{"Sprite JSON", "json"}};
+    auto *request = new DialogRequest{pickerState, DialogKind::SpriteDefinition};
+    SDL_ShowOpenFileDialog(dialogCallback, request,
+        gpu.getDevice().getWindow(gpu.windowId()).pointer(), filter, 1,
+        DUSKUI_SPRITE_ROOT, false);
   }
   ResourceId loadBuiltinPlaceholder() {
     if (builtinPlaceholder.valid()) return builtinPlaceholder;
@@ -344,6 +362,109 @@ struct App {
   fs::path spriteDirectory() const {
     return path == fs::path(DUSKUI_ASSET_ROOT) / "assets/ui/demo.json"
                ? fs::path(DUSKUI_SPRITE_ROOT) : path.parent_path();
+  }
+  bool readSpriteDefinition(const fs::path &file, SpriteDefinitionInfo &info,
+                            std::string &error) {
+    std::ifstream source(file, std::ios::binary);
+    if (!source) { error = "Sprite definition file not found"; return false; }
+    std::string contents((std::istreambuf_iterator<char>(source)), {});
+    JsonValue config;
+    JsonParser parser(contents);
+    if (!parser.parse(config) || !config.object()) {
+      error = "Invalid sprite definition JSON";
+      return false;
+    }
+    auto texture = config.object()->find("texture");
+    info.textureName = texture != config.object()->end() && texture->second.object()
+                           ? string(object(texture->second), "name") : std::string{};
+    if (info.textureName.empty()) {
+      error = "Sprite definition has no texture name";
+      return false;
+    }
+    auto states = config.object()->find("states");
+    if (states == config.object()->end() || !states->second.object() ||
+        states->second.object()->empty()) {
+      error = "Sprite definition has no animation states";
+      return false;
+    }
+    info.animations = sortedKeys(object(states->second));
+    return true;
+  }
+  void resetSpriteDraft() {
+    spriteDraftPath.clear();
+    spriteDraftName.clear();
+    spriteDraftAnimation.clear();
+    spriteDraftAnimations.clear();
+  }
+  void loadSpriteDraft() {
+    resetSpriteDraft();
+    if (creatingSprite) return;
+    auto it = sprites().find(selectedSprite);
+    if (it == sprites().end()) return;
+    spriteDraftName = selectedSprite;
+    spriteDraftPath = spriteDirectory() / string(object(it->second), "definition");
+    spriteDraftAnimation = string(object(it->second), "animation");
+    SpriteDefinitionInfo info;
+    std::string error;
+    if (readSpriteDefinition(spriteDraftPath, info, error))
+      spriteDraftAnimations = std::move(info.animations);
+    else setModalStatus(error);
+  }
+  void selectSpriteDefinition(fs::path source) {
+    if (!showSprites) return;
+    SpriteDefinitionInfo info;
+    std::string error;
+    if (!readSpriteDefinition(source, info, error)) {
+      setModalStatus(error);
+      return;
+    }
+    if (auto *name = ui.input(spriteNameInput)) spriteDraftName = name->text;
+    if (auto *animation = ui.combo(spriteAnimationCombo);
+        animation && !spriteDraftAnimations.empty())
+      spriteDraftAnimation = animation->items[animation->selected];
+
+    std::error_code ec;
+    source = fs::canonical(source, ec);
+    if (ec) { setModalStatus(ec.message()); return; }
+    auto destinationDirectory = fs::path(DUSKUI_SPRITE_ROOT);
+    fs::create_directories(destinationDirectory, ec);
+    if (ec) { setModalStatus(ec.message()); return; }
+    destinationDirectory = fs::canonical(destinationDirectory, ec);
+    if (ec) { setModalStatus(ec.message()); return; }
+    auto relativeToSprites = fs::relative(source, destinationDirectory, ec);
+    bool inSprites = !ec && !relativeToSprites.empty() &&
+                     !relativeToSprites.is_absolute() &&
+                     relativeToSprites.begin()->string() != "..";
+    bool copied = false;
+    if (!inSprites) {
+      auto destination = destinationDirectory / source.filename();
+      for (int suffix = 2; fs::exists(destination); ++suffix) {
+        std::ifstream original(source, std::ios::binary);
+        std::ifstream existing(destination, std::ios::binary);
+        if (std::equal(std::istreambuf_iterator<char>(original),
+                       std::istreambuf_iterator<char>(),
+                       std::istreambuf_iterator<char>(existing),
+                       std::istreambuf_iterator<char>())) break;
+        destination = destinationDirectory /
+            (source.stem().string() + "_" + std::to_string(suffix) +
+             source.extension().string());
+      }
+      if (!fs::exists(destination)) {
+        fs::copy_file(source, destination, ec);
+        if (ec) { setModalStatus("Cannot copy sprite definition: " + ec.message()); return; }
+        copied = true;
+      }
+      source = std::move(destination);
+    }
+    spriteDraftPath = std::move(source);
+    spriteDraftAnimations = std::move(info.animations);
+    if (std::find(spriteDraftAnimations.begin(), spriteDraftAnimations.end(),
+                  spriteDraftAnimation) == spriteDraftAnimations.end())
+      spriteDraftAnimation = spriteDraftAnimations.front();
+    if (spriteDraftName.empty()) spriteDraftName = info.textureName;
+    setModalStatus(copied ? "Copied definition to assets/sprites" :
+                            "Selected " + spriteDraftPath.filename().string());
+    buildEditor();
   }
   JsonValue::Object *selectedDefinition() {
     auto group = styles().find(selected.category);
@@ -709,18 +830,22 @@ struct App {
     button(list, ">", spriteNextAction, 188, 422, 50, 34);
     auto form = box(dialog, 286, 70, 634, 472, panel);
     label(form, creatingSprite ? "Add sprite" : "Edit sprite", 18, 10, 580, 34);
-    auto it = sprites().find(selectedSprite);
-    JsonValue::Object *def = creatingSprite || it == sprites().end() ? nullptr : it->second.object();
     label(form, "Name", 18, 62, 136, 32);
-    spriteNameInput = input(form, creatingSprite ? "" : selectedSprite, 0,
-                            166, 62, 442, 36);
+    spriteNameInput = input(form, spriteDraftName, 0, 166, 62, 442, 36);
     label(form, "Definition", 18, 116, 136, 32);
-    spriteDefinitionInput = input(form, def ? string(*def, "definition") : "", 0,
-                                  166, 116, 442, 36);
+    label(form, spriteDraftPath.empty() ? "Choose a sprite JSON file"
+                                        : spriteDraftPath.filename().string(),
+          166, 116, 328, 36);
+    button(form, "Browse...", browseSpriteAction, 504, 116, 104, 36, accent);
     label(form, "Animation", 18, 170, 136, 32);
-    spriteAnimationInput = input(form, def ? string(*def, "animation") : "idle", 0,
-                                 166, 170, 442, 36);
-    label(form, "Definition paths resolve from " + spriteDirectory().string(),
+    auto animationOptions = spriteDraftAnimations;
+    if (auto it = std::find(animationOptions.begin(), animationOptions.end(),
+                            spriteDraftAnimation); it != animationOptions.end())
+      std::rotate(animationOptions.begin(), it, it + 1);
+    spriteAnimationCombo = combo(form, animationOptions, 0, 166, 170, 442, 36);
+    if (spriteDraftAnimations.empty())
+      ui.setEnabled(ui.combo(spriteAnimationCombo)->placement, false);
+    label(form, "Sprite files are stored in " + std::string(DUSKUI_SPRITE_ROOT),
           18, 234, 590, 62, Color(.8f, .84f, .9f, 1));
     modalStatusLabel = label(form, modalStatus, 18, 344, 590, 76,
                              Color(.95f, .78f, .60f, 1));
@@ -732,22 +857,25 @@ struct App {
   void changePaint(std::string type) {
     auto *def = selectedDefinition();
     if (!def) return;
+    std::vector<std::string> names;
+    if (type == "sprite" || type == "nine_slice") {
+      if (auto it = object(root).find("sprites"); it != object(root).end())
+        names = sortedKeys(object(it->second));
+      if (names.empty()) {
+        status = "Add a sprite definition before using sprite paint";
+        buildEditor();
+        return;
+      }
+    }
     def->erase("color"); def->erase("sprite"); def->erase("slice");
     def->erase("dest"); def->erase("states");
     (*def)["type"] = value(type);
     if (type == "solid") (*def)["color"] = rgba(0,0,0,1);
     if (type == "sprite" || type == "nine_slice") {
-      std::vector<std::string> names;
-      if (auto it = object(root).find("sprites"); it != object(root).end())
-        names = sortedKeys(object(it->second));
-      if (names.empty()) { status = "Add a sprite definition before using sprite paint";
-        (*def)["type"] = value("solid"); (*def)["color"] = rgba(0,0,0,1); }
-      else {
-        (*def)["sprite"] = value(names.front());
-        if (type == "nine_slice") {
-          (*def)["slice"] = rgba(0,0,0,0);
-          (*def)["dest"] = rgba(0,0,0,0);
-        }
+      (*def)["sprite"] = value(names.front());
+      if (type == "nine_slice") {
+        (*def)["slice"] = rgba(0,0,0,0);
+        (*def)["dest"] = rgba(0,0,0,0);
       }
     }
     makeStyle(selected); dirty = true; buildEditor();
@@ -920,36 +1048,31 @@ struct App {
   }
   bool applySprite() {
     auto *name = ui.input(spriteNameInput);
-    auto *definition = ui.input(spriteDefinitionInput);
-    auto *animation = ui.input(spriteAnimationInput);
-    if (!name || !definition || !animation) return false;
+    auto *animation = ui.combo(spriteAnimationCombo);
+    if (!name || !animation) return false;
+    if (spriteDraftPath.empty() || spriteDraftAnimations.empty()) {
+      setModalStatus("Choose a sprite definition file"); return false;
+    }
+    SpriteDefinitionInfo info;
+    std::string error;
+    if (!readSpriteDefinition(spriteDraftPath, info, error)) {
+      setModalStatus(error); return false;
+    }
     std::string newName = name->text;
-    if (newName.empty() || definition->text.empty() || animation->text.empty()) {
-      setModalStatus("Name, definition, and animation are required"); return false;
+    if (newName.empty()) newName = info.textureName;
+    std::string animationName = animation->items[animation->selected];
+    if (std::find(info.animations.begin(), info.animations.end(), animationName) ==
+        info.animations.end()) {
+      setModalStatus("Animation was not found in the sprite definition"); return false;
     }
     if ((creatingSprite || newName != selectedSprite) && sprites().contains(newName)) {
       setModalStatus("Sprite name already exists"); return false;
     }
-    fs::path definitionFile = spriteDirectory() / definition->text;
-    std::ifstream source(definitionFile, std::ios::binary);
-    if (!source) { setModalStatus("Sprite definition file not found"); return false; }
-    std::string contents((std::istreambuf_iterator<char>(source)), {});
-    JsonValue config;
-    JsonParser parser(contents);
-    if (!parser.parse(config) || !config.object()) {
-      setModalStatus("Invalid sprite definition JSON"); return false;
-    }
-    auto texture = config.object()->find("texture");
-    auto textureName = texture != config.object()->end() && texture->second.object()
-                           ? string(object(texture->second), "name") : std::string{};
-    if (textureName.empty()) {
-      setModalStatus("Sprite definition has no texture name"); return false;
-    }
-    bool needsUpload = !gpu.renderer().textures().findId(textureName);
+    bool needsUpload = !gpu.renderer().textures().findId(info.textureName);
     static uint64_t serial = 0;
     auto id = gpu.renderer().sprites().load(
         "__style_creator_sprite_" + std::to_string(++serial),
-        fs::absolute(definitionFile).string(), gpu.renderer().textures());
+        fs::absolute(spriteDraftPath).string(), gpu.renderer().textures());
     if (id == INVALID_SPRITE_ID) {
       setModalStatus("Could not load sprite definition"); return false;
     }
@@ -957,7 +1080,7 @@ struct App {
       setModalStatus("Could not upload sprite texture"); return false;
     }
     auto resource = ui.createSpriteResource(gpu.renderer().sprites().access(id),
-                                            animation->text);
+                                            animationName);
     if (!resource.valid()) {
       setModalStatus("Animation was not found in the sprite definition"); return false;
     }
@@ -969,9 +1092,13 @@ struct App {
       sprites().erase(oldName);
       document.resources.erase(oldName);
     }
+    std::error_code ec;
+    auto definitionReference = fs::relative(spriteDraftPath, spriteDirectory(), ec);
+    if (ec || definitionReference.empty())
+      definitionReference = fs::absolute(spriteDraftPath);
     sprites()[newName] = JsonValue{JsonValue::Object{
-        {"definition", value(definition->text)},
-        {"animation", value(animation->text)}}};
+        {"definition", value(definitionReference.string())},
+        {"animation", value(animationName)}}};
     document.resources[newName] = resource;
     for (auto &[category, defs] : styles())
       for (auto &[styleName, entry] : object(defs)) {
@@ -985,6 +1112,9 @@ struct App {
       placeholder = loadBuiltinPlaceholder();
     selectedSprite = newName;
     creatingSprite = false;
+    spriteDraftName = newName;
+    spriteDraftAnimation = animationName;
+    spriteDraftAnimations = std::move(info.animations);
     auto spriteNames = sortedKeys(sprites());
     if (auto it = std::find(spriteNames.begin(), spriteNames.end(), newName);
         it != spriteNames.end())
@@ -1011,6 +1141,7 @@ struct App {
     sprites().erase(selectedSprite);
     auto remaining = sortedKeys(sprites());
     selectedSprite = remaining.empty() ? "" : remaining.front();
+    loadSpriteDraft();
     spritePage = 0;
     dirty = true;
     setModalStatus("Sprite removed");
@@ -1099,9 +1230,10 @@ struct App {
         size_t i = a - spriteListActionBase;
         if (i < listedSprites.size()) {
           selectedSprite = listedSprites[i]; creatingSprite = false;
-          setModalStatus(""); buildEditor();
+          setModalStatus(""); loadSpriteDraft(); buildEditor();
         }
       } else if (a == browseAction) browse();
+      else if (a == browseSpriteAction) browseSpriteDefinition();
       else if (a == newProjectAction) browseNewProject();
       else if (a == openAction) { auto in = ui.input(pathInput); if (in) openFile(in->text); }
       else if (a == saveAction) save();
@@ -1113,7 +1245,7 @@ struct App {
       }
       else if (a == spritesAction) {
         showSprites = true; showNew = showFonts = false; creatingSprite = false;
-        setModalStatus(""); buildEditor();
+        setModalStatus(""); loadSpriteDraft(); buildEditor();
       }
       else if (a == modalCancel) { showNew = showFonts = showSprites = false; buildEditor(); }
       else if (a == modalConfirm) { if (!createNewStyle()) buildEditor(); }
@@ -1126,7 +1258,7 @@ struct App {
       else if (a == deleteFontAction) deleteFont();
       else if (a == applySpriteAction) applySprite();
       else if (a == newSpriteAction) {
-        creatingSprite = true; setModalStatus(""); buildEditor();
+        creatingSprite = true; resetSpriteDraft(); setModalStatus(""); buildEditor();
       }
       else if (a == deleteSpriteAction) deleteSprite();
       else if (a == fontPreviousAction) { if (fontPage) --fontPage; buildEditor(); }
@@ -1148,8 +1280,11 @@ struct App {
       chosen.swap(pickerState->choice);
     }
     if (chosen) {
-      if (chosen->create) createProject(chosen->path);
-      else openFile(chosen->path);
+      switch (chosen->kind) {
+      case DialogKind::OpenProject: openFile(chosen->path); break;
+      case DialogKind::NewProject: createProject(chosen->path); break;
+      case DialogKind::SpriteDefinition: selectSpriteDefinition(chosen->path); break;
+      }
     }
   }
   SDL_AppResult iterate() {
