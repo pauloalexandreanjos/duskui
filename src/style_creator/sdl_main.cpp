@@ -44,7 +44,7 @@ constexpr uint32_t openAction = 1, browseAction = 2, saveAction = 3,
                    applySpriteAction = 15, newSpriteAction = 16,
                    deleteSpriteAction = 17, fontPreviousAction = 18,
                    fontNextAction = 19, spritePreviousAction = 20,
-                   spriteNextAction = 21;
+                   spriteNextAction = 21, newProjectAction = 22;
 constexpr uint32_t styleActionBase = 1000, propertyActionBase = 2000,
                    typeAction = 3000, spriteAction = 3001, fontAction = 3002,
                    categoryAction = 3003, glyphAction = 3005,
@@ -96,7 +96,9 @@ std::vector<std::string> sortedKeys(const JsonValue::Object &o) {
 }
 struct Selection { std::string category, name; };
 struct Property { std::string key; int index = -1; InputId input{}; };
-struct PickerState { std::mutex mutex; std::optional<std::string> path; };
+struct PickerChoice { std::string path; bool create; };
+struct PickerState { std::mutex mutex; std::optional<PickerChoice> choice; };
+struct DialogRequest { std::shared_ptr<PickerState> state; bool create; };
 
 struct App {
   GraphicsContext gpu;
@@ -128,18 +130,23 @@ struct App {
   StyleId dark{}, panel{}, field{}, accent{}, selectedStyle{}, red{};
 
   static void dialogCallback(void *userdata, const char *const *files, int) {
-    std::unique_ptr<std::shared_ptr<PickerState>> state(
-        static_cast<std::shared_ptr<PickerState> *>(userdata));
+    std::unique_ptr<DialogRequest> request(static_cast<DialogRequest *>(userdata));
     if (files && files[0]) {
-      std::lock_guard lock((*state)->mutex);
-      (*state)->path = files[0];
+      std::lock_guard lock(request->state->mutex);
+      request->state->choice = PickerChoice{files[0], request->create};
     }
   }
   void browse() {
     static const SDL_DialogFileFilter filter[] = {{"UI JSON", "json"}};
-    auto *state = new std::shared_ptr<PickerState>(pickerState);
-    SDL_ShowOpenFileDialog(dialogCallback, state,
+    auto *request = new DialogRequest{pickerState, false};
+    SDL_ShowOpenFileDialog(dialogCallback, request,
         gpu.getDevice().getWindow(gpu.windowId()).pointer(), filter, 1, nullptr, false);
+  }
+  void browseNewProject() {
+    static const SDL_DialogFileFilter filter[] = {{"UI JSON", "json"}};
+    auto *request = new DialogRequest{pickerState, true};
+    SDL_ShowSaveFileDialog(dialogCallback, request,
+        gpu.getDevice().getWindow(gpu.windowId()).pointer(), filter, 1, nullptr);
   }
   ResourceId loadBuiltinPlaceholder() {
     if (builtinPlaceholder.valid()) return builtinPlaceholder;
@@ -229,16 +236,45 @@ struct App {
   }
   void buildPicker() {
     if (picker.valid()) ui.destroyView(picker);
-    picker = ui.createView("Open UI file");
+    picker = ui.createView("Open or create UI file");
     auto rootBox = ui.rootContainer(picker);
     box(rootBox, 0, 0, width, height, dark);
     auto card = box(rootBox, 280, 190, 720, 420, panel);
     label(card, "DuskUI Style Creator", 36, 30, 640, 44);
-    label(card, "Open a UI resource JSON file", 36, 100, 640, 32);
+    label(card, "Open a UI resource JSON file or create a new project", 36, 100, 640, 32);
     pathInput = input(card, path.empty() ? "" : path.string(), 0, 36, 150, 500, 44);
     button(card, "Browse...", browseAction, 546, 150, 140, 44, accent);
     button(card, "Open", openAction, 36, 220, 200, 48, accent);
+    button(card, "New Project", newProjectAction, 252, 220, 220, 48, accent);
     label(card, status, 36, 300, 650, 80, Color(.95f, .7f, .65f, 1));
+  }
+  void createProject(fs::path target) {
+    std::error_code ec;
+    if (target.extension().empty()) target += ".json";
+    if (target.extension() != ".json") {
+      status = "Choose a .json file for the new project";
+      buildPicker();
+      return;
+    }
+    target = fs::absolute(target, ec);
+    if (ec) { status = ec.message(); buildPicker(); return; }
+    if (fs::exists(target, ec)) {
+      status = "File already exists: " + target.string();
+      buildPicker();
+      return;
+    }
+    if (ec) { status = ec.message(); buildPicker(); return; }
+    {
+      std::ofstream out(target, std::ios::binary);
+      if (!out || !(out << "{\n  \"styles\": {}\n}\n") || !out.flush()) {
+        out.close();
+        fs::remove(target, ec);
+        status = "Cannot create " + target.string();
+        buildPicker();
+        return;
+      }
+    }
+    openFile(target);
   }
   bool openFile(fs::path target) {
     std::error_code ec;
@@ -257,7 +293,7 @@ struct App {
     static uint64_t loadSerial = 0;
     options.resourcePrefix = "__style_creator_document_" + std::to_string(++loadSerial) + "__";
     // UI JSON sprite definitions resolve relative to the file. The bundled
-    // demo uses the configured build sprite directory.
+    // demo uses the source sprite directory.
     if (target == fs::path(DUSKUI_ASSET_ROOT) / "assets/ui/demo.json")
       options.spriteDirectory = DUSKUI_SPRITE_ROOT;
     auto loaded = loadUIJson(ui, target, options);
@@ -1066,6 +1102,7 @@ struct App {
           setModalStatus(""); buildEditor();
         }
       } else if (a == browseAction) browse();
+      else if (a == newProjectAction) browseNewProject();
       else if (a == openAction) { auto in = ui.input(pathInput); if (in) openFile(in->text); }
       else if (a == saveAction) save();
       else if (a == backAction) { buildPicker(); ui.changeView(picker); }
@@ -1105,12 +1142,15 @@ struct App {
     }
   }
   void pollDialog() {
-    std::optional<std::string> chosen;
+    std::optional<PickerChoice> chosen;
     {
       std::lock_guard lock(pickerState->mutex);
-      chosen.swap(pickerState->path);
+      chosen.swap(pickerState->choice);
     }
-    if (chosen) openFile(*chosen);
+    if (chosen) {
+      if (chosen->create) createProject(chosen->path);
+      else openFile(chosen->path);
+    }
   }
   SDL_AppResult iterate() {
     pollDialog();

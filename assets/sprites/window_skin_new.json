@@ -1,0 +1,16 @@
+{
+  "texture": {
+    "name": "duskui-new-window-skin",
+    "file": "vtt-window.png"
+  },
+  "frames": {
+    "full": { "x": 0, "y": 0, "width": 256, "height": 256 }
+  },
+  "states": {
+    "idle": {
+      "frames": ["full"],
+      "frame_duration_ms": 1000,
+      "loop": true
+    }
+  }
+}

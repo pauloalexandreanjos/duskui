@@ -1,7 +1,7 @@
 {
   "texture": {
     "name": "duskui-window-skin",
-    "file": "@CMAKE_CURRENT_SOURCE_DIR@/assets/window_skin.png"
+    "file": "window_skin.png"
   },
   "frames": {
     "full": { "x": 0, "y": 0, "width": 64, "height": 64 }

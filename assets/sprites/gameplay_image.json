@@ -1,7 +1,7 @@
 {
   "texture": {
     "name": "duskui-gameplay-image",
-    "file": "@CMAKE_CURRENT_SOURCE_DIR@/assets/image.png"
+    "file": "image.png"
   },
   "frames": {
     "full": { "x": 0, "y": 0, "width": 107, "height": 204 }

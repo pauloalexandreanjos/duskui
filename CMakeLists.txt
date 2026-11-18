@@ -11,18 +11,12 @@ target_include_directories(duskui_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(duskui_ui PUBLIC DuskGPU::DuskGPU)
 target_compile_definitions(duskui_ui PRIVATE $<$<CONFIG:Debug>:SHOW_DEBUG_OUTLINES>)
 
-file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sprites")
-configure_file(assets/sprites/window_skin.json.in
-               "${CMAKE_CURRENT_BINARY_DIR}/sprites/window_skin.json" @ONLY)
-configure_file(assets/sprites/gameplay_image.json.in
-               "${CMAKE_CURRENT_BINARY_DIR}/sprites/gameplay_image.json" @ONLY)
-
 add_library(duskui_demo_views STATIC src/demo/views.cpp)
 target_link_libraries(duskui_demo_views PUBLIC duskui_ui)
 
 function(duskui_demo name scenario)
   add_executable(${name} src/demo/sdl_main.cpp)
-  target_compile_definitions(${name} PRIVATE DUSKUI_SCENARIO=${scenario} DUSKUI_ASSET_ROOT="${CMAKE_CURRENT_SOURCE_DIR}" DUSKUI_SPRITE_ROOT="${CMAKE_CURRENT_BINARY_DIR}/sprites")
+  target_compile_definitions(${name} PRIVATE DUSKUI_SCENARIO=${scenario} DUSKUI_ASSET_ROOT="${CMAKE_CURRENT_SOURCE_DIR}" DUSKUI_SPRITE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/assets/sprites")
   target_link_libraries(${name} PRIVATE duskui_demo_views)
 endfunction()
 duskui_demo(duskui_demo 0)
@@ -35,7 +29,7 @@ duskui_demo(duskui_input_demo 4)
 add_executable(duskui_style_creator src/style_creator/sdl_main.cpp)
 target_compile_definitions(duskui_style_creator PRIVATE
   DUSKUI_ASSET_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
-  DUSKUI_SPRITE_ROOT="${CMAKE_CURRENT_BINARY_DIR}/sprites")
+  DUSKUI_SPRITE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/assets/sprites")
 target_include_directories(duskui_style_creator PRIVATE src)
 target_link_libraries(duskui_style_creator PRIVATE duskui_ui)
 
@@ -43,7 +37,7 @@ enable_testing()
 add_executable(duskui_tests tests/ui_tests.cpp)
 target_compile_definitions(duskui_tests PRIVATE
   DUSKUI_TEST_ASSET_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
-  DUSKUI_TEST_SPRITE_ROOT="${CMAKE_CURRENT_BINARY_DIR}/sprites")
+  DUSKUI_TEST_SPRITE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/assets/sprites")
 target_link_libraries(duskui_tests PRIVATE duskui_demo_views)
 target_include_directories(duskui_tests PRIVATE src)
 add_test(NAME duskui_core COMMAND duskui_tests)
