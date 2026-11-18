@@ -190,6 +190,7 @@ struct Style {
   Color backgroundColor = Color(0, 0, 0, 0);
   ResourceId resource{};
   NineSlice nineSlice{};
+  ResourceId hoverResource{}, pressedResource{}, focusedResource{}, disabledResource{};
   Color normal = Color(0.20f, 0.20f, 0.25f, 1),
         hover = Color(0.29f, 0.29f, 0.35f, 1),
         pressed = Color(0.12f, 0.12f, 0.16f, 1),

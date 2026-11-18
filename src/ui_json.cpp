@@ -312,21 +312,40 @@ struct Builder {
           fail(where, "unknown style type '" + type + "'");
         }
         if (auto *states = member(object, "states")) {
-          if (type != "solid" || (category != "button" && category != "input" &&
-                                  category != "combo"))
-            fail(where, "states require a solid control style");
           const auto &values = asObject(*states, where + ".states");
-          checkKeys(values,
-                    {"normal", "hover", "pressed", "focused", "disabled"},
-                    where + ".states");
-          for (const auto &[key, destination] :
-               {std::pair{"normal", &result.normal},
-                {"hover", &result.hover},
-                {"pressed", &result.pressed},
-                {"focused", &result.focused},
-                {"disabled", &result.disabled}}) {
-            if (auto *value = member(values, key))
-              *destination = color(*value, where + ".states." + key);
+          if (type == "solid" && (category == "button" || category == "input" ||
+                                   category == "combo")) {
+            checkKeys(values,
+                      {"normal", "hover", "pressed", "focused", "disabled"},
+                      where + ".states");
+            for (const auto &[key, destination] :
+                 {std::pair{"normal", &result.normal},
+                  {"hover", &result.hover},
+                  {"pressed", &result.pressed},
+                  {"focused", &result.focused},
+                  {"disabled", &result.disabled}}) {
+              if (auto *value = member(values, key))
+                *destination = color(*value, where + ".states." + key);
+            }
+          } else if (category == "button" &&
+                     (type == "sprite" || type == "nine_slice")) {
+            checkKeys(values, {"hover", "pressed", "focused", "disabled"},
+                      where + ".states");
+            for (const auto &[key, destination] :
+                 {std::pair{"hover", &result.hoverResource},
+                  {"pressed", &result.pressedResource},
+                  {"focused", &result.focusedResource},
+                  {"disabled", &result.disabledResource}}) {
+              if (auto *value = member(values, key)) {
+                auto name = asString(*value, where + ".states." + key);
+                auto it = document.resources.find(name);
+                if (it == document.resources.end())
+                  fail(where + ".states." + key, "unknown sprite '" + name + "'");
+                *destination = it->second;
+              }
+            }
+          } else {
+            fail(where, "states require a button sprite or a solid control style");
           }
         }
         namedStyles.emplace(name, ui.createStyle(result));

@@ -81,6 +81,29 @@ static void demoJsonLoadingTest() {
                               .resourcePrefix = "second-document-"});
     assert(second && second.document.fonts.size() == 2 &&
            second.document.resources.size() == 2);
+    const auto statePath = std::filesystem::temp_directory_path() /
+        ("duskui-button-states-" + std::to_string(SDL_GetTicksNS()) + ".json");
+    {
+      std::ofstream stateFile(statePath);
+      stateFile << R"({"sprites":{"skin":{"definition":"window_skin.json","animation":"idle"},"gameplay":{"definition":"gameplay_image.json","animation":"idle"}},"styles":{"button":{"spriteStates":{"type":"sprite","sprite":"skin","states":{"hover":"gameplay","disabled":"gameplay"}},"nineStates":{"type":"nine_slice","sprite":"skin","slice":[16,16,16,16],"dest":[24,24,24,24],"states":{"pressed":"gameplay"}}}}})";
+    }
+    auto stateDocument = loadUIJson(secondContext, statePath,
+        {.renderer = &gpu.renderer(), .spriteDirectory = DUSKUI_TEST_SPRITE_ROOT,
+         .resourcePrefix = "button-states-"});
+    std::filesystem::remove(statePath);
+    assert(stateDocument);
+    const auto *spriteStates = secondContext.style(
+        stateDocument.document.styles.at("button").at("spriteStates"));
+    const auto *nineStates = secondContext.style(
+        stateDocument.document.styles.at("button").at("nineStates"));
+    assert(spriteStates && nineStates);
+    assert(spriteStates->resource == stateDocument.document.resources.at("skin"));
+    assert(spriteStates->hoverResource == stateDocument.document.resources.at("gameplay"));
+    assert(spriteStates->disabledResource == stateDocument.document.resources.at("gameplay"));
+    assert(!spriteStates->pressedResource.valid());
+    assert(nineStates->nineSlice.resource == stateDocument.document.resources.at("skin"));
+    assert(nineStates->pressedResource == stateDocument.document.resources.at("gameplay"));
+    assert(!nineStates->hoverResource.valid());
     assert(loaded.document.fonts.size() == 2);
     assert(loaded.document.defaultFont == loaded.document.fonts.at("myfont22"));
     assert(loaded.document.glyphFont == loaded.document.fonts.at("myfont18"));
@@ -982,24 +1005,49 @@ static void disabledButtonTests() {
 
   style.backgroundType = BackgroundType::Texture;
   style.resource = ui.createResource(1, {});
+  style.disabledResource = ui.createResource(2, {});
   assert(ui.setButtonStyle(button, ui.createStyle(style)));
   ui.buildRenderCommands();
-  bool grayTexture = false;
+  bool disabledTexture = false;
   for (const auto &command : ui.commands())
-    grayTexture |= command.type == CommandType::DrawSprite &&
-                   command.resource == style.resource && command.grayscale;
-  assert(grayTexture);
+    disabledTexture |= command.type == CommandType::DrawSprite &&
+                       command.resource == style.disabledResource && !command.grayscale;
+  assert(disabledTexture);
 
   style.backgroundType = BackgroundType::NineSlice;
   style.nineSlice.resource = style.resource;
+  style.disabledResource = {};
   assert(ui.setButtonStyle(button, ui.createStyle(style)));
   ui.buildRenderCommands();
-  bool grayNineSlice = false;
+  bool fallbackNineSlice = false;
   for (const auto &command : ui.commands())
-    grayNineSlice |= command.type == CommandType::DrawNineSlice &&
-                     command.nineSlice.resource == style.resource &&
-                     command.grayscale;
-  assert(grayNineSlice);
+    fallbackNineSlice |= command.type == CommandType::DrawNineSlice &&
+                         command.nineSlice.resource == style.resource &&
+                         !command.grayscale;
+  assert(fallbackNineSlice);
+
+  assert(ui.setButtonEnabled(button, true));
+  style.hoverResource = style.disabledResource = ui.createResource(3, {});
+  style.pressedResource = ui.createResource(4, {});
+  assert(ui.setButtonStyle(button, ui.createStyle(style)));
+  SDL_Event motion{};
+  motion.type = SDL_EVENT_MOUSE_MOTION;
+  motion.motion.x = 20;
+  motion.motion.y = 20;
+  ui.processEvent(motion);
+  ui.buildRenderCommands();
+  bool hoverNineSlice = false;
+  for (const auto &command : ui.commands())
+    hoverNineSlice |= command.type == CommandType::DrawNineSlice &&
+                      command.nineSlice.resource == style.hoverResource;
+  assert(hoverNineSlice);
+  ui.processEvent(down);
+  ui.buildRenderCommands();
+  bool pressedNineSlice = false;
+  for (const auto &command : ui.commands())
+    pressedNineSlice |= command.type == CommandType::DrawNineSlice &&
+                        command.nineSlice.resource == style.pressedResource;
+  assert(pressedNineSlice);
 }
 static void imageElementTests() {
   UIContext ui;

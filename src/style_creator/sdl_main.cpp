@@ -45,11 +45,12 @@ constexpr uint32_t openAction = 1, browseAction = 2, saveAction = 3,
                    deleteSpriteAction = 17, fontPreviousAction = 18,
                    fontNextAction = 19, spritePreviousAction = 20,
                    spriteNextAction = 21, newProjectAction = 22,
-                   browseSpriteAction = 23;
+                   browseSpriteAction = 23, browseFontAction = 24;
 constexpr uint32_t styleActionBase = 1000, propertyActionBase = 2000,
                    typeAction = 3000, spriteAction = 3001, fontAction = 3002,
                    categoryAction = 3003, glyphAction = 3005,
-                   defaultFontAction = 3006, fontListActionBase = 4000,
+                   defaultFontAction = 3006, stateSpriteActionBase = 3010,
+                   fontListActionBase = 4000,
                    spriteListActionBase = 5000;
 
 JsonValue value(std::string s) { return JsonValue{std::move(s)}; }
@@ -98,7 +99,7 @@ std::vector<std::string> sortedKeys(const JsonValue::Object &o) {
 }
 struct Selection { std::string category, name; };
 struct Property { std::string key; int index = -1; InputId input{}; };
-enum class DialogKind { OpenProject, NewProject, SpriteDefinition };
+enum class DialogKind { OpenProject, NewProject, SpriteDefinition, FontFile };
 struct PickerChoice { std::string path; DialogKind kind; };
 struct PickerState { std::mutex mutex; std::optional<PickerChoice> choice; };
 struct DialogRequest { std::shared_ptr<PickerState> state; DialogKind kind; };
@@ -128,6 +129,7 @@ struct App {
   std::vector<std::string> spriteDraftAnimations;
   LabelId modalStatusLabel{};
   ComboId newCategoryCombo{}, typeCombo{}, spriteCombo{}, fontCombo{}, glyphCombo{}, defaultFontCombo{};
+  std::array<ComboId, 4> stateSpriteCombos{};
   std::vector<Property> properties;
   ContainerId propertyGroup{};
   float propertyGroupY = 0;
@@ -169,6 +171,17 @@ struct App {
     SDL_ShowOpenFileDialog(dialogCallback, request,
         gpu.getDevice().getWindow(gpu.windowId()).pointer(), filter, 1,
         DUSKUI_SPRITE_ROOT, false);
+  }
+  void browseFontFile() {
+    static const SDL_DialogFileFilter filter[] = {{"Font files", "ttf;otf;ttc"}};
+    fs::path directory = fs::path(DUSKUI_ASSET_ROOT) / "assets/fonts";
+    std::error_code ec;
+    fs::create_directories(directory, ec);
+    if (ec) { setModalStatus("Cannot create assets/fonts: " + ec.message()); return; }
+    auto *request = new DialogRequest{pickerState, DialogKind::FontFile};
+    SDL_ShowOpenFileDialog(dialogCallback, request,
+        gpu.getDevice().getWindow(gpu.windowId()).pointer(), filter, 1,
+        directory.string().c_str(), false);
   }
   ResourceId loadBuiltinPlaceholder() {
     if (builtinPlaceholder.valid()) return builtinPlaceholder;
@@ -471,6 +484,50 @@ struct App {
                             "Selected " + spriteDraftPath.filename().string());
     buildEditor();
   }
+  void selectFontFile(fs::path source) {
+    if (!showFonts) return;
+    std::error_code ec;
+    source = fs::canonical(source, ec);
+    if (ec || !fs::is_regular_file(source)) {
+      setModalStatus("Font file not found");
+      return;
+    }
+    auto directory = fs::canonical(fs::path(DUSKUI_ASSET_ROOT) / "assets/fonts", ec);
+    if (ec) { setModalStatus("Cannot open assets/fonts: " + ec.message()); return; }
+    auto within = fs::relative(source, directory, ec);
+    bool inFonts = !ec && !within.empty() && !within.is_absolute() &&
+                   within.begin()->string() != "..";
+    bool copied = false;
+    if (!inFonts) {
+      auto destination = directory / source.filename();
+      for (int suffix = 2; fs::exists(destination); ++suffix) {
+        std::error_code sizeError;
+        auto sourceSize = fs::file_size(source, sizeError);
+        auto destinationSize = fs::file_size(destination, sizeError);
+        if (!sizeError && sourceSize == destinationSize) {
+          std::ifstream original(source, std::ios::binary);
+          std::ifstream existing(destination, std::ios::binary);
+          if (std::equal(std::istreambuf_iterator<char>(original),
+                         std::istreambuf_iterator<char>(),
+                         std::istreambuf_iterator<char>(existing),
+                         std::istreambuf_iterator<char>())) break;
+        }
+        destination = directory /
+            (source.stem().string() + "_" + std::to_string(suffix) +
+             source.extension().string());
+      }
+      if (!fs::exists(destination)) {
+        fs::copy_file(source, destination, ec);
+        if (ec) { setModalStatus("Cannot copy font: " + ec.message()); return; }
+        copied = true;
+      }
+      source = std::move(destination);
+    }
+    auto relative = fs::relative(source, path.parent_path(), ec);
+    ui.setInputText(fontPathInput, ec ? source.string() : relative.string());
+    setModalStatus(copied ? "Copied font to assets/fonts" :
+                            "Selected " + source.filename().string());
+  }
   JsonValue::Object *selectedDefinition() {
     auto group = styles().find(selected.category);
     if (group == styles().end()) return nullptr;
@@ -566,6 +623,22 @@ struct App {
           result.nineSlice.destLeft = dst[0]; result.nineSlice.destRight = dst[1];
           result.nineSlice.destTop = dst[2]; result.nineSlice.destBottom = dst[3];
         }
+        if (s.category == "button") {
+          auto states = def->find("states");
+          if (states != def->end() && states->second.object()) {
+            for (auto [name, destination] :
+                 {std::pair{"hover", &result.hoverResource},
+                  {"pressed", &result.pressedResource},
+                  {"focused", &result.focusedResource},
+                  {"disabled", &result.disabledResource}}) {
+              auto state = object(states->second).find(name);
+              if (state != object(states->second).end() && state->second.string()) {
+                auto sprite = document.resources.find(*state->second.string());
+                if (sprite != document.resources.end()) *destination = sprite->second;
+              }
+            }
+          }
+        }
       }
     }
     if (auto it = def->find("textColor"); it != def->end()) result.text = color(it->second);
@@ -590,6 +663,7 @@ struct App {
   }
   void buildProperties(ContainerId parent) {
     properties.clear();
+    stateSpriteCombos = {};
     propertyGroupCount = 0;
     auto *def = selectedDefinition();
     if (!def) return;
@@ -614,7 +688,8 @@ struct App {
       if (auto spriteDefs = object(root).find("sprites"); spriteDefs != object(root).end())
         for (auto &name : sortedKeys(object(spriteDefs->second)))
           if (name != current) spriteOptions.push_back(name);
-      label(parent, "Sprite", 16, y, 108, 32);
+      label(parent, selected.category == "button" ? "Standard" : "Sprite",
+            16, y, 108, 32);
       spriteCombo = combo(parent, spriteOptions, spriteAction, 128, y, 188, 34);
       y += 46;
       if (type == "nine_slice") {
@@ -655,6 +730,24 @@ struct App {
         for (int i = 0; i < 4; ++i, y += 40)
           property(parent, std::string(state) + " " + "RGBA"[i],
                    std::string("states.") + state, i, numeric(*c[i].number()), y);
+      }
+    }
+    if (selected.category == "button" &&
+        (type == "sprite" || type == "nine_slice")) {
+      constexpr std::array states{"hover", "pressed", "focused", "disabled"};
+      for (size_t i = 0; i < states.size(); ++i) {
+        std::string current;
+        if (auto it = def->find("states"); it != def->end() && it->second.object())
+          current = string(object(it->second), states[i]);
+        std::vector<std::string> choices{current.empty() ? "(standard)" : current};
+        if (!current.empty()) choices.push_back("(standard)");
+        for (const auto &name : sortedKeys(sprites()))
+          if (name != current) choices.push_back(name);
+        label(parent, states[i], 16, y, 108, 32);
+        stateSpriteCombos[i] = combo(parent, choices,
+                                     stateSpriteActionBase + uint32_t(i),
+                                     128, y, 188, 34);
+        y += 46;
       }
     }
   }
@@ -862,7 +955,8 @@ struct App {
     label(form, "Name", 18, 62, 136, 32);
     fontNameInput = input(form, creatingFont ? "" : selectedFont, 0, 166, 62, 442, 36);
     label(form, "Path", 18, 116, 136, 32);
-    fontPathInput = input(form, def ? string(*def, "path") : "", 0, 166, 116, 442, 36);
+    fontPathInput = input(form, def ? string(*def, "path") : "", 0, 166, 116, 328, 36);
+    button(form, "Browse...", browseFontAction, 504, 116, 104, 36, accent);
     label(form, "Size", 18, 170, 136, 32);
     fontSizeInput = input(form, def ? numeric(number(*def, "fontsize", 18)) : "18", 0,
                           166, 170, 442, 36);
@@ -1187,6 +1281,13 @@ struct App {
         auto &styleDefinition = object(entry);
         if (!oldName.empty() && string(styleDefinition, "sprite") == oldName)
           styleDefinition["sprite"] = value(newName);
+        if (!oldName.empty()) {
+          auto states = styleDefinition.find("states");
+          if (states != styleDefinition.end() && states->second.object())
+            for (auto &[state, sprite] : object(states->second))
+              if (sprite.string() && *sprite.string() == oldName)
+                sprite = value(newName);
+        }
         makeStyle({category, styleName});
       }
     if (newName == "gameplay") placeholder = resource;
@@ -1211,11 +1312,18 @@ struct App {
       setModalStatus("Select a sprite to delete"); return;
     }
     for (auto &[category, defs] : styles())
-      for (auto &[styleName, entry] : object(defs))
-        if (string(object(entry), "sprite") == selectedSprite) {
+      for (auto &[styleName, entry] : object(defs)) {
+        auto &definition = object(entry);
+        bool inUse = string(definition, "sprite") == selectedSprite;
+        if (auto states = definition.find("states");
+            states != definition.end() && states->second.object())
+          for (const auto &[state, sprite] : object(states->second))
+            inUse |= sprite.string() && *sprite.string() == selectedSprite;
+        if (inUse) {
           setModalStatus("Sprite is used by " + category + " / " + styleName);
           return;
         }
+      }
     auto old = document.resources.find(selectedSprite);
     if (old != document.resources.end() && placeholder == old->second)
       placeholder = loadBuiltinPlaceholder();
@@ -1282,6 +1390,28 @@ struct App {
           if (c && d) { (*d)["sprite"] = value(c->items[c->selected]); makeStyle(selected); dirty = true; buildEditor(); }
           continue;
         }
+        if (a >= stateSpriteActionBase && a < stateSpriteActionBase + 4) {
+          size_t index = a - stateSpriteActionBase;
+          auto *c = ui.combo(stateSpriteCombos[index]);
+          auto *d = selectedDefinition();
+          if (c && d) {
+            constexpr std::array states{"hover", "pressed", "focused", "disabled"};
+            auto it = d->find("states");
+            if (it == d->end())
+              it = d->emplace("states", JsonValue{JsonValue::Object{}}).first;
+            auto &values = object(it->second);
+            std::string chosen = c->items[c->selected];
+            bool hasCurrent = values.contains(states[index]);
+            if (c->selected == (hasCurrent ? 1u : 0u))
+              values.erase(states[index]);
+            else values[states[index]] = value(chosen);
+            if (values.empty()) d->erase("states");
+            makeStyle(selected);
+            dirty = true;
+            buildEditor();
+          }
+          continue;
+        }
         if (a == fontAction) {
           auto c = ui.combo(fontCombo); auto *d = selectedDefinition();
           if (c && d) { (*d)["font"] = value(c->items[c->selected]); makeStyle(selected); dirty = true; buildEditor(); }
@@ -1316,6 +1446,7 @@ struct App {
         }
       } else if (a == browseAction) browse();
       else if (a == browseSpriteAction) browseSpriteDefinition();
+      else if (a == browseFontAction) browseFontFile();
       else if (a == newProjectAction) browseNewProject();
       else if (a == openAction) { auto in = ui.input(pathInput); if (in) openFile(in->text); }
       else if (a == saveAction) save();
@@ -1366,6 +1497,7 @@ struct App {
       case DialogKind::OpenProject: openFile(chosen->path); break;
       case DialogKind::NewProject: createProject(chosen->path); break;
       case DialogKind::SpriteDefinition: selectSpriteDefinition(chosen->path); break;
+      case DialogKind::FontFile: selectFontFile(chosen->path); break;
       }
     }
   }

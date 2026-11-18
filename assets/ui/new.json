@@ -1,6 +1,11 @@
 {
   "defaultFont": "body",
   "fonts": {
+    "Dejavu": {
+      "fontsize": 18,
+      "generateGlyphs": false,
+      "path": "../fonts/DejaVuSans.ttf"
+    },
     "body": {
       "fontsize": 18,
       "generateGlyphs": false,
@@ -17,7 +22,7 @@
     "button": {
       "Standard Button": {
         "color": [1, 1, 0, 1],
-        "font": "body",
+        "font": "Dejavu",
         "textColor": [0, 0, 0, 1],
         "type": "solid"
       }

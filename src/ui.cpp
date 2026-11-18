@@ -1321,10 +1321,26 @@ void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
                                                        : s->disabled)
             : Color(0.22f, 0.22f, 0.27f, 1);
       Command bg = backgroundCommand(s, r, backgroundColor);
+      if (s && ref.type == ComponentType::Button &&
+          (s->backgroundType == BackgroundType::Texture ||
+           s->backgroundType == BackgroundType::NineSlice)) {
+        ResourceId stateResource = !e->placement.enabled || disabledButton
+            ? s->disabledResource
+            : pressed ? s->pressedResource
+            : hovered ? s->hoverResource
+            : focused ? s->focusedResource : ResourceId{};
+        if (stateResource.valid()) {
+          if (bg.type == CommandType::DrawSprite) bg.resource = stateResource;
+          else bg.nineSlice.resource = stateResource;
+        }
+      }
       if (disabledButton) {
-        if (!s || !s->noBackground)
-          bg.color = grayscale(s ? s->normal : bg.color);
-        bg.grayscale = true;
+        if (!s || (s->backgroundType != BackgroundType::Texture &&
+                   s->backgroundType != BackgroundType::NineSlice)) {
+          if (!s || !s->noBackground)
+            bg.color = grayscale(s ? s->normal : bg.color);
+          bg.grayscale = true;
+        }
       }
       commands_.push_back(std::move(bg));
       if (!value.empty() || ref.type == ComponentType::Input) {
