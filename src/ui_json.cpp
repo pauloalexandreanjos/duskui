@@ -246,9 +246,12 @@ struct Builder {
         const auto &object = asObject(entry, where);
         checkKeys(object,
                   {"type", "color", "sprite", "slice", "dest", "font",
-                   "textColor", "states"},
+                   "textColor", "states", "indicatorColor", "indicatorSprite"},
                   where);
         Style result;
+        if (category != "combo" &&
+            (member(object, "indicatorColor") || member(object, "indicatorSprite")))
+          fail(where, "indicator fields require a combo style");
         if (category == "image" || category == "window" ||
             category == "container" || category == "scrollbar") {
           if (member(object, "font") || member(object, "textColor"))
@@ -310,6 +313,22 @@ struct Builder {
           forbid("color");
         } else {
           fail(where, "unknown style type '" + type + "'");
+        }
+        if (auto *indicatorColor = member(object, "indicatorColor")) {
+          if (type != "solid")
+            fail(where, "indicatorColor requires a solid combo style");
+          result.comboIndicatorColor =
+              color(*indicatorColor, where + ".indicatorColor");
+        }
+        if (auto *indicatorSprite = member(object, "indicatorSprite")) {
+          if (type != "sprite" && type != "nine_slice")
+            fail(where, "indicatorSprite requires a sprite or nine_slice combo style");
+          const auto spriteName =
+              asString(*indicatorSprite, where + ".indicatorSprite");
+          auto sprite = document.resources.find(spriteName);
+          if (sprite == document.resources.end())
+            fail(where + ".indicatorSprite", "unknown sprite '" + spriteName + "'");
+          result.comboIndicatorResource = sprite->second;
         }
         if (auto *states = member(object, "states")) {
           const auto &values = asObject(*states, where + ".states");

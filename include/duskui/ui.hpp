@@ -190,6 +190,8 @@ struct Style {
   Color backgroundColor = Color(0, 0, 0, 0);
   ResourceId resource{};
   NineSlice nineSlice{};
+  Color comboIndicatorColor = Color::white();
+  ResourceId comboIndicatorResource{};
   ResourceId hoverResource{}, pressedResource{}, focusedResource{}, disabledResource{};
   Color normal = Color(0.20f, 0.20f, 0.25f, 1),
         hover = Color(0.29f, 0.29f, 0.35f, 1),
@@ -269,6 +271,7 @@ enum class CommandType : uint8_t {
   PushClip,
   PopClip,
   DrawRect,
+  DrawLine,
   DrawSprite,
   DrawNineSlice,
   DrawText,
@@ -276,6 +279,7 @@ enum class CommandType : uint8_t {
 };
 struct Command {
   CommandType type = CommandType::DrawRect;
+  // For DrawLine, rect.x/y is the start and rect.x+w/y+h is the end.
   Rect rect{}, source{};
   Color color = Color::white();
   ResourceId resource{};

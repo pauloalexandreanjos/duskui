@@ -42,6 +42,8 @@ Include `<duskui/ui_json.hpp>` and call `loadUIJson(ui, path, options)` before c
 
 See [UI_SCHEMA.md](UI_SCHEMA.md) for the complete format. A style is nested under its component group, for example `styles.button.primary` or `styles.window.main`. Solid, sprite, and nine-slice paints share the same fields across groups. Scrollbar track and thumb styles can also use sprites.
 
+Combos show an indicator on the right of their closed control. A solid combo draws a small two-line down arrow; set `indicatorColor` in its JSON style or `Style::comboIndicatorColor` in C++ to choose its color. A sprite or nine-slice combo can draw a separate icon there with `indicatorSprite` or `Style::comboIndicatorResource`. The indicator sprite is optional. The selected text is clipped before the indicator.
+
 
 Create and mount the UI in C++:
 

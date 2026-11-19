@@ -20,6 +20,8 @@ Clicking **Save** in the editor opens a confirmation dialog showing the project 
 
 The builder's own dark theme is defined in `assets/ui/style_creator_theme.json`. It provides separate styles for panels, dialogs, buttons, text fields, and menus. Button styles define distinct hover and focus colors.
 
+For a solid combo style, edit the four **Arrow RGBA** fields to color its down arrow. For a sprite or nine-slice combo style, choose an imported sprite from **Indicator**, or select **(none)**. The live preview shows the indicator at the right edge of the closed combo.
+
 For a nine-slice style, the preview shows the source sprite with orange slice guides above the styled component. The guides move as you edit the `slice` values; the component below uses the current `slice` and `dest` values.
 
 Sprite and nine-slice button styles require a Standard sprite. Hover, pressed, focused, and disabled can each select another imported sprite; leaving a state at `(standard)` uses the Standard sprite. Nine-slice states share the style's `slice` and `dest` values. In JSON, the Standard sprite is `sprite`, and optional state sprite names go in `states`, for example `"states": {"hover": "hoverSkin"}`.

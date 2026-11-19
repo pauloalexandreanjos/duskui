@@ -50,7 +50,8 @@ constexpr uint32_t openAction = 1, browseAction = 2, saveAction = 3,
                    cancelSaveAction = 27;
 constexpr uint32_t styleActionBase = 1000, propertyActionBase = 2000,
                    typeAction = 3000, spriteAction = 3001, fontAction = 3002,
-                   categoryAction = 3003, glyphAction = 3005,
+                   categoryAction = 3003, indicatorSpriteAction = 3004,
+                   glyphAction = 3005,
                    defaultFontAction = 3006, stateSpriteActionBase = 3010,
                    fontListActionBase = 4000,
                    spriteListActionBase = 5000;
@@ -131,7 +132,8 @@ struct App {
   std::string spriteDraftName, spriteDraftAnimation;
   std::vector<std::string> spriteDraftAnimations;
   LabelId modalStatusLabel{};
-  ComboId newCategoryCombo{}, typeCombo{}, spriteCombo{}, fontCombo{}, glyphCombo{}, defaultFontCombo{};
+  ComboId newCategoryCombo{}, typeCombo{}, spriteCombo{}, indicatorSpriteCombo{},
+      fontCombo{}, glyphCombo{}, defaultFontCombo{};
   std::array<ComboId, 4> stateSpriteCombos{};
   std::vector<Property> properties;
   ContainerId propertyGroup{};
@@ -658,6 +660,16 @@ struct App {
       }
     }
     if (auto it = def->find("textColor"); it != def->end()) result.text = color(it->second);
+    if (s.category == "combo") {
+      if (type == "solid") {
+        if (auto it = def->find("indicatorColor"); it != def->end())
+          result.comboIndicatorColor = color(it->second);
+      } else if (type == "sprite" || type == "nine_slice") {
+        auto sprite = document.resources.find(string(*def, "indicatorSprite"));
+        if (sprite != document.resources.end())
+          result.comboIndicatorResource = sprite->second;
+      }
+    }
     auto font = document.fonts.find(string(*def, "font"));
     result.font = font == document.fonts.end() ? document.defaultFont : font->second;
     ui.setStyle(document.styles.at(s.category).at(s.name), result);
@@ -680,6 +692,7 @@ struct App {
   void buildProperties(ContainerId parent) {
     properties.clear();
     stateSpriteCombos = {};
+    indicatorSpriteCombo = {};
     propertyGroupCount = 0;
     auto *def = selectedDefinition();
     if (!def) return;
@@ -747,6 +760,25 @@ struct App {
           property(parent, std::string(state) + " " + "RGBA"[i],
                    std::string("states.") + state, i, numeric(*c[i].number()), y);
       }
+    }
+    if (selected.category == "combo" && type == "solid") {
+      auto it = def->find("indicatorColor");
+      auto c = it != def->end() && it->second.array()
+                   ? *it->second.array() : *rgba(1,1,1,1).array();
+      for (int i = 0; i < 4; ++i, y += 40)
+        property(parent, std::string("Arrow ") + "RGBA"[i], "indicatorColor", i,
+                 numeric(*c[i].number()), y);
+    } else if (selected.category == "combo" &&
+               (type == "sprite" || type == "nine_slice")) {
+      std::string current = string(*def, "indicatorSprite");
+      std::vector<std::string> choices{current.empty() ? "(none)" : current};
+      if (!current.empty()) choices.push_back("(none)");
+      for (const auto &name : sortedKeys(sprites()))
+        if (name != current) choices.push_back(name);
+      label(parent, "Indicator", 16, y, 108, 32);
+      indicatorSpriteCombo = combo(parent, choices, indicatorSpriteAction,
+                                   128, y, 188, 34);
+      y += 46;
     }
     if (selected.category == "button" &&
         (type == "sprite" || type == "nine_slice")) {
@@ -1070,6 +1102,7 @@ struct App {
     }
     def->erase("color"); def->erase("sprite"); def->erase("slice");
     def->erase("dest"); def->erase("states");
+    def->erase("indicatorColor"); def->erase("indicatorSprite");
     (*def)["type"] = value(type);
     if (type == "solid") (*def)["color"] = rgba(0,0,0,1);
     if (type == "sprite" || type == "nine_slice") {
@@ -1090,6 +1123,7 @@ struct App {
     if (!in || !def) return;
     auto n = parseNumber(in->text);
     if (!n || *n < 0 || (prop.key == "color" || prop.key == "textColor" ||
+          prop.key == "indicatorColor" ||
           prop.key.starts_with("states.") ? *n > 1 : false)) {
       status = "Enter a number in the allowed range";
       return;
@@ -1104,7 +1138,9 @@ struct App {
       a = entry.array();
     } else {
       auto &entry = (*def)[prop.key];
-      if (!entry.array()) entry = rgba(0,0,0,0);
+      if (!entry.array())
+        entry = prop.key == "indicatorColor" ? rgba(1,1,1,1)
+                                               : rgba(0,0,0,0);
       a = entry.array();
     }
     (*a)[prop.index] = value(*n);
@@ -1309,6 +1345,9 @@ struct App {
         auto &styleDefinition = object(entry);
         if (!oldName.empty() && string(styleDefinition, "sprite") == oldName)
           styleDefinition["sprite"] = value(newName);
+        if (!oldName.empty() &&
+            string(styleDefinition, "indicatorSprite") == oldName)
+          styleDefinition["indicatorSprite"] = value(newName);
         if (!oldName.empty()) {
           auto states = styleDefinition.find("states");
           if (states != styleDefinition.end() && states->second.object())
@@ -1342,7 +1381,8 @@ struct App {
     for (auto &[category, defs] : styles())
       for (auto &[styleName, entry] : object(defs)) {
         auto &definition = object(entry);
-        bool inUse = string(definition, "sprite") == selectedSprite;
+        bool inUse = string(definition, "sprite") == selectedSprite ||
+                     string(definition, "indicatorSprite") == selectedSprite;
         if (auto states = definition.find("states");
             states != definition.end() && states->second.object())
           for (const auto &[state, sprite] : object(states->second))
@@ -1416,6 +1456,17 @@ struct App {
         if (a == spriteAction) {
           auto c = ui.combo(spriteCombo); auto *d = selectedDefinition();
           if (c && d) { (*d)["sprite"] = value(c->items[c->selected]); makeStyle(selected); dirty = true; buildEditor(); }
+          continue;
+        }
+        if (a == indicatorSpriteAction) {
+          auto *c = ui.combo(indicatorSpriteCombo);
+          auto *d = selectedDefinition();
+          if (c && d) {
+            const std::string &chosen = c->items[c->selected];
+            if (chosen == "(none)") d->erase("indicatorSprite");
+            else (*d)["indicatorSprite"] = value(chosen);
+            makeStyle(selected); dirty = true; buildEditor();
+          }
           continue;
         }
         if (a >= stateSpriteActionBase && a < stateSpriteActionBase + 4) {

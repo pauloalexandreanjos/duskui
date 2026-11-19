@@ -1343,6 +1343,19 @@ void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
         }
       }
       commands_.push_back(std::move(bg));
+      const float indicatorSize =
+          std::min({12.f, std::max(0.f, r.w - 8.f),
+                    std::max(0.f, r.h - 8.f)});
+      const bool solidCombo = ref.type == ComponentType::Combo &&
+                              (!s || s->backgroundType == BackgroundType::SolidColor);
+      const bool spriteCombo = ref.type == ComponentType::Combo && s &&
+                               (s->backgroundType == BackgroundType::Texture ||
+                                s->backgroundType == BackgroundType::NineSlice) &&
+                               s->comboIndicatorResource.valid();
+      const bool hasIndicator = indicatorSize >= 4 && (solidCombo || spriteCombo);
+      Rect indicator{r.x + r.w - indicatorSize - 4.f,
+                     r.y + (r.h - indicatorSize) * .5f,
+                     indicatorSize, indicatorSize};
       if (!value.empty() || ref.type == ComponentType::Input) {
         Command t;
         t.type = rasterizedText == INVALID_TEXT ? CommandType::DrawText
@@ -1352,7 +1365,10 @@ void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
         float textInsetY = std::max(0.f, (r.h - 20) * .5f);
         t.rect = t.centered ? r
                             : Rect{r.x + 5, r.y + textInsetY,
-                                   std::max(0.f, r.w - 10), r.h - textInsetY};
+                                   std::max(0.f, hasIndicator
+                                                     ? indicator.x - r.x - 8.f
+                                                     : r.w - 10.f),
+                                   r.h - textInsetY};
         t.color = s ? s->text : Color::white();
         if (disabledButton)
           t.color = grayscale(t.color);
@@ -1374,6 +1390,26 @@ void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
         } else
           t.text = std::move(value);
         commands_.push_back(std::move(t));
+      }
+      if (hasIndicator && spriteCombo) {
+        Command icon;
+        icon.type = CommandType::DrawSprite;
+        icon.rect = indicator;
+        icon.resource = s->comboIndicatorResource;
+        commands_.push_back(std::move(icon));
+      } else if (hasIndicator) {
+        const float left = indicator.x + indicator.w * .2f;
+        const float middle = indicator.x + indicator.w * .5f;
+        const float right = indicator.x + indicator.w * .8f;
+        const float top = indicator.y + indicator.h * .35f;
+        const float bottom = indicator.y + indicator.h * .65f;
+        for (float start : {left, right}) {
+          Command line;
+          line.type = CommandType::DrawLine;
+          line.rect = {start, top, middle - start, bottom - top};
+          line.color = s ? s->comboIndicatorColor : Color::white();
+          commands_.push_back(std::move(line));
+        }
       }
     }
     pop(commands_);
@@ -1520,6 +1556,21 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
       continue;
     if (c.type == CommandType::DrawRect) {
       renderer.drawRect(target, scale(c.rect), c.color);
+      continue;
+    }
+    if (c.type == CommandType::DrawLine) {
+      const Rect line = scale(c.rect);
+      const float thickness = std::max(1.f, std::min(scaleX, scaleY));
+      const int steps = std::max(1, int(std::ceil(
+          std::max(std::abs(line.w), std::abs(line.h)) / thickness)));
+      for (int step = 0; step <= steps; ++step) {
+        const float fraction = float(step) / float(steps);
+        renderer.drawRect(target,
+                          {std::round(line.x + line.w * fraction),
+                           std::round(line.y + line.h * fraction), thickness,
+                           thickness},
+                          c.color);
+      }
       continue;
     }
     if (c.type == CommandType::DrawRasterText) {

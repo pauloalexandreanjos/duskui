@@ -59,6 +59,14 @@ static void jsonLoadingTests() {
   assert(!load(R"({"fonts":{"f":{"path":"font.ttf","fontsize":0}}})"));
   assert(!load(R"({"sprites":{"image":{"definition":"missing.json",
     "animation":"idle"}}})"));
+  assert(load(R"({"styles":{"combo":{"control":{"type":"solid",
+    "color":[0.2,0.3,0.4,1],"indicatorColor":[1,0.7,0.2,1]}}}})"));
+  assert(!load(R"({"styles":{"button":{"bad":{"type":"solid",
+    "color":[0,0,0,1],"indicatorColor":[1,1,1,1]}}}})"));
+  assert(!load(R"({"styles":{"combo":{"bad":{"type":"solid",
+    "color":[0,0,0,1],"indicatorSprite":"icon"}}}})"));
+  assert(!load(R"({"styles":{"combo":{"bad":{"type":"solid",
+    "color":[0,0,0,1],"indicatorColor":[2,1,1,1]}}}})"));
   fs::remove(path);
   UIContext missing;
   assert(!loadUIJson(missing, path));
@@ -100,7 +108,7 @@ static void demoJsonLoadingTest() {
         ("duskui-button-states-" + std::to_string(SDL_GetTicksNS()) + ".json");
     {
       std::ofstream stateFile(statePath);
-      stateFile << R"({"sprites":{"skin":{"definition":"window_skin.json","animation":"idle"},"gameplay":{"definition":"gameplay_image.json","animation":"idle"}},"styles":{"button":{"spriteStates":{"type":"sprite","sprite":"skin","states":{"hover":"gameplay","disabled":"gameplay"}},"nineStates":{"type":"nine_slice","sprite":"skin","slice":[16,16,16,16],"dest":[24,24,24,24],"states":{"pressed":"gameplay"}}}}})";
+      stateFile << R"({"sprites":{"skin":{"definition":"window_skin.json","animation":"idle"},"gameplay":{"definition":"gameplay_image.json","animation":"idle"}},"styles":{"button":{"spriteStates":{"type":"sprite","sprite":"skin","states":{"hover":"gameplay","disabled":"gameplay"}},"nineStates":{"type":"nine_slice","sprite":"skin","slice":[16,16,16,16],"dest":[24,24,24,24],"states":{"pressed":"gameplay"}}},"combo":{"spriteIndicator":{"type":"sprite","sprite":"skin","indicatorSprite":"gameplay"},"nineIndicator":{"type":"nine_slice","sprite":"skin","slice":[16,16,16,16],"dest":[24,24,24,24],"indicatorSprite":"gameplay"}}}})";
     }
     auto stateDocument = loadUIJson(secondContext, statePath,
         {.renderer = &gpu.renderer(), .spriteDirectory = DUSKUI_TEST_SPRITE_ROOT,
@@ -119,6 +127,12 @@ static void demoJsonLoadingTest() {
     assert(nineStates->nineSlice.resource == stateDocument.document.resources.at("skin"));
     assert(nineStates->pressedResource == stateDocument.document.resources.at("gameplay"));
     assert(!nineStates->hoverResource.valid());
+    for (const auto &name : {"spriteIndicator", "nineIndicator"}) {
+      const auto *indicatorStyle = secondContext.style(
+          stateDocument.document.styles.at("combo").at(name));
+      assert(indicatorStyle && indicatorStyle->comboIndicatorResource ==
+                                   stateDocument.document.resources.at("gameplay"));
+    }
     assert(loaded.document.fonts.size() == 2);
     assert(loaded.document.defaultFont == loaded.document.fonts.at("myfont22"));
     assert(loaded.document.glyphFont == loaded.document.fonts.at("myfont18"));
@@ -846,6 +860,63 @@ static void inputTests() {
   assert(ui.remove(field.value));
   assert(!ui.input(input));
 }
+static void comboIndicatorTests() {
+  UIContext ui;
+  ui.setViewport(300, 240);
+  auto root = ui.rootContainer(ui.createView("combo indicators"));
+  Style solid;
+  solid.backgroundType = BackgroundType::SolidColor;
+  solid.comboIndicatorColor = Color(.8f, .5f, .2f, 1);
+  auto solidStyle = ui.createStyle(solid);
+  auto solidCombo = ui.createCombo({"A long selected option"});
+  assert(ui.setComboStyle(solidCombo, solidStyle));
+  assert(ui.addCombo(root, solidCombo, Layer::Inner, {20, 20, 120, 32}));
+  assert(ui.addCombo(root, ui.createCombo({"Default"}), Layer::Inner,
+                     {20, 60, 120, 32}));
+  auto background = ui.createResource(INVALID_TEXTURE_ID, {});
+  auto icon = ui.createResource(INVALID_TEXTURE_ID, {});
+  Style sprite;
+  sprite.backgroundType = BackgroundType::Texture;
+  sprite.resource = background;
+  sprite.comboIndicatorResource = icon;
+  auto spriteCombo = ui.createCombo({"Sprite"});
+  assert(ui.setComboStyle(spriteCombo, ui.createStyle(sprite)));
+  assert(ui.addCombo(root, spriteCombo, Layer::Inner, {20, 100, 120, 32}));
+  Style nine;
+  nine.backgroundType = BackgroundType::NineSlice;
+  nine.nineSlice.resource = background;
+  nine.comboIndicatorResource = icon;
+  auto nineCombo = ui.createCombo({"Nine slice"});
+  assert(ui.setComboStyle(nineCombo, ui.createStyle(nine)));
+  assert(ui.addCombo(root, nineCombo, Layer::Inner, {20, 140, 120, 32}));
+  auto input = ui.createInput("Input");
+  assert(ui.addInput(root, input, Layer::Inner, {20, 180, 120, 32}));
+  ui.buildRenderCommands();
+  int solidLines = 0, defaultLines = 0, icons = 0;
+  for (const auto &command : ui.commands()) {
+    if (command.type == CommandType::DrawLine) {
+      if (command.rect.y < 60) {
+        ++solidLines;
+        assert(near(command.color.red(), .8f));
+        assert(near(command.color.green(), .5f));
+        assert(command.rect.x >= 120 && command.rect.x <= 136);
+        assert(command.rect.h > 0 && command.rect.w != 0);
+      } else {
+        ++defaultLines;
+        assert(command.rect.y < 100);
+      }
+    }
+    if (command.type == CommandType::DrawSprite && command.resource == icon) {
+      ++icons;
+      assert(near(command.rect.x, 124) && near(command.rect.w, 12));
+      assert(near(command.rect.y, icons == 1 ? 110 : 150));
+    }
+    if (command.type == CommandType::DrawText &&
+        command.text == "A long selected option")
+      assert(command.rect.x + command.rect.w <= 121);
+  }
+  assert(solidLines == 2 && defaultLines == 2 && icons == 2);
+}
 static void comboPopupTests() {
   UIContext ui;
   ui.setViewport(400, 400);
@@ -1110,6 +1181,7 @@ int main() {
   systemCursorIntegrationTest();
   dragTests();
   inputTests();
+  comboIndicatorTests();
   comboPopupTests();
   disabledButtonTests();
   imageElementTests();
