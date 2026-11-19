@@ -69,6 +69,21 @@ static void demoJsonLoadingTest() {
   if (!gpu.init(128, 128, root / "external/duskgpu/shaders"))
     return; // An SDL GPU backend is not available on every test host.
   {
+    UIContext themeUi;
+    auto theme = loadUIJson(themeUi, root / "assets/ui/style_creator_theme.json",
+                            {.renderer = &gpu.renderer(),
+                             .resourcePrefix = "test-style-creator-theme-"});
+    assert(theme);
+    assert(theme.document.glyphFont == theme.document.fonts.at("chrome"));
+    for (const auto &name : {"standard", "accent", "selected", "danger"}) {
+      const auto *style = themeUi.style(theme.document.styles.at("button").at(name));
+      assert(style && !near(style->normal.red(), style->hover.red()) &&
+             !near(style->normal.red(), style->focused.red()) &&
+             !near(style->hover.red(), style->focused.red()));
+    }
+    assert(theme.document.styles.at("input").contains("field"));
+    assert(theme.document.styles.at("combo").contains("field"));
+
     UIContext ui;
     auto loaded = loadUIJson(ui, root / "assets/ui/demo.json",
                              {.renderer = &gpu.renderer(),

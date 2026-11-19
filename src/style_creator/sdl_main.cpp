@@ -45,7 +45,9 @@ constexpr uint32_t openAction = 1, browseAction = 2, saveAction = 3,
                    deleteSpriteAction = 17, fontPreviousAction = 18,
                    fontNextAction = 19, spritePreviousAction = 20,
                    spriteNextAction = 21, newProjectAction = 22,
-                   browseSpriteAction = 23, browseFontAction = 24;
+                   browseSpriteAction = 23, browseFontAction = 24,
+                   pickerCancelAction = 25, confirmSaveAction = 26,
+                   cancelSaveAction = 27;
 constexpr uint32_t styleActionBase = 1000, propertyActionBase = 2000,
                    typeAction = 3000, spriteAction = 3001, fontAction = 3002,
                    categoryAction = 3003, glyphAction = 3005,
@@ -118,6 +120,7 @@ struct App {
   ImageId sliceSourceImage{};
   std::array<ContainerId, 4> sliceGuides{};
   JsonDocument document;
+  JsonDocument chromeTheme;
   JsonValue root{JsonValue::Object{}};
   fs::path path;
   ViewId picker{}, editor{};
@@ -139,12 +142,16 @@ struct App {
   Selection selected{};
   size_t page = 0;
   bool showNew = false, showFonts = false, showSprites = false,
-       dirty = false, creatingFont = false, creatingSprite = false;
+       showSaveConfirmation = false,
+       dirty = false, creatingFont = false, creatingSprite = false,
+       quitRequested = false;
   std::string status, modalStatus, selectedFont, selectedSprite;
   size_t fontPage = 0, spritePage = 0;
   std::shared_ptr<PickerState> pickerState = std::make_shared<PickerState>();
   Uint64 lastTick = 0;
-  StyleId dark{}, panel{}, field{}, accent{}, selectedStyle{}, red{}, sliceGuide{};
+  StyleId dark{}, panel{}, field{}, overlay{}, dialogStyle{},
+          buttonStyle{}, inputStyle{}, comboStyle{}, accent{},
+          selectedStyle{}, red{}, sliceGuide{};
 
   static void dialogCallback(void *userdata, const char *const *files, int) {
     std::unique_ptr<DialogRequest> request(static_cast<DialogRequest *>(userdata));
@@ -196,14 +203,6 @@ struct App {
     }
     return builtinPlaceholder;
   }
-  StyleId solid(Color c, Color text = Color::white()) {
-    Style s;
-    s.backgroundType = BackgroundType::SolidColor;
-    s.backgroundColor = s.normal = s.hover = s.pressed = s.focused = s.disabled = c;
-    s.text = text;
-    s.font = chromeFont;
-    return ui.createStyle(s);
-  }
   Placement p(float x, float y, float w, float h) {
     return Placement{x, y, w, h, Alignment::Start, Alignment::Start, true, true};
   }
@@ -231,14 +230,14 @@ struct App {
               float x, float y, float w, float h, StyleId style = {}) {
     auto id = ui.createButton(std::move(text), action);
     ui.setButtonFont(id, chromeFont);
-    ui.setButtonStyle(id, style.valid() ? style : field);
+    ui.setButtonStyle(id, style.valid() ? style : buttonStyle);
     ui.addButton(parent, id, Layer::Inner, p(x, y, w, h));
   }
   InputId input(ContainerId parent, std::string text, uint32_t action,
                 float x, float y, float w, float h) {
     auto id = ui.createInput("", action);
     ui.setInputFont(id, chromeFont);
-    ui.setInputStyle(id, field);
+    ui.setInputStyle(id, inputStyle);
     ui.setInputText(id, std::move(text));
     ui.addInput(parent, id, Layer::Inner, p(x, y, w, h));
     return id;
@@ -248,24 +247,40 @@ struct App {
     if (items.empty()) items.push_back("(none)");
     auto id = ui.createCombo(std::move(items), action, 7);
     ui.setComboFont(id, chromeFont);
-    ui.setComboStyle(id, field);
+    ui.setComboStyle(id, comboStyle);
     ui.addCombo(parent, id, Layer::Inner, p(x, y, w, h));
     return id;
   }
   bool init() {
     if (!gpu.init(width, height, std::string(DUSKUI_ASSET_ROOT) +
                                    "/external/duskgpu/shaders")) return false;
+    gpu.getDevice().getWindow(gpu.windowId())
+                                   .setWindowTitle("DuskUI Style Creator");
     ui.setViewport(width, height);
-    chromeFont = gpu.renderer().texts().loadFont("__style_creator_ui__",
-        std::string(DUSKUI_ASSET_ROOT) + "/external/duskgpu/assets/AvQest.ttf", 18);
-    if (chromeFont == INVALID_FONT || !gpu.renderer().texts().createAtlas(chromeFont)) return false;
-    dark = solid(Color(.09f, .11f, .15f, 1));
-    panel = solid(Color(.14f, .17f, .22f, 1));
-    field = solid(Color(.21f, .25f, .32f, 1));
-    accent = solid(Color(.14f, .38f, .54f, 1));
-    selectedStyle = solid(Color(.19f, .42f, .60f, 1));
-    red = solid(Color(.48f, .18f, .18f, 1));
-    sliceGuide = solid(Color(1.f, .43f, .12f, 1));
+    auto theme = loadUIJson(ui, fs::path(DUSKUI_ASSET_ROOT) /
+                            "assets/ui/style_creator_theme.json",
+                            {.renderer = &gpu.renderer(),
+                             .resourcePrefix = "__style_creator_theme__"});
+    if (!theme) {
+      SDL_Log("Cannot load style creator theme: %s", theme.error.c_str());
+      return false;
+    }
+    chromeTheme = std::move(theme.document);
+    chromeFont = chromeTheme.fonts.at("chrome");
+    const auto &containers = chromeTheme.styles.at("container");
+    const auto &buttons = chromeTheme.styles.at("button");
+    dark = containers.at("background");
+    panel = containers.at("panel");
+    field = containers.at("stage");
+    overlay = containers.at("overlay");
+    dialogStyle = containers.at("dialog");
+    sliceGuide = containers.at("sliceGuide");
+    buttonStyle = buttons.at("standard");
+    accent = buttons.at("accent");
+    selectedStyle = buttons.at("selected");
+    red = buttons.at("danger");
+    inputStyle = chromeTheme.styles.at("input").at("field");
+    comboStyle = chromeTheme.styles.at("combo").at("field");
     buildPicker();
     ui.changeView(picker);
     return true;
@@ -282,6 +297,7 @@ struct App {
     button(card, "Browse...", browseAction, 546, 150, 140, 44, accent);
     button(card, "Open", openAction, 36, 220, 200, 48, accent);
     button(card, "New Project", newProjectAction, 252, 220, 220, 48, accent);
+    button(card, "Cancel", pickerCancelAction, 486, 220, 200, 48);
     label(card, status, 36, 300, 650, 80, Color(.95f, .7f, .65f, 1));
   }
   void createProject(fs::path target) {
@@ -345,7 +361,7 @@ struct App {
     root = std::move(parsed);
     path = std::move(target);
     dirty = false;
-    showNew = showFonts = showSprites = false;
+    showNew = showFonts = showSprites = showSaveConfirmation = false;
     selectedFont.clear();
     selectedSprite.clear();
     modalStatus.clear();
@@ -894,7 +910,8 @@ struct App {
       auto &item = entries[i];
       bool active = item.category == selected.category && item.name == selected.name;
       button(left, item.category + " / " + item.name, styleActionBase + uint32_t(i),
-             14, 60 + float((i % perPage) * 46), 246, 40, active ? selectedStyle : field);
+             14, 60 + float((i % perPage) * 46), 246, 40,
+             active ? selectedStyle : buttonStyle);
     }
     button(left, "<", previousAction, 14, 666, 62, 32);
     label(left, std::to_string(page + 1) + " / " +
@@ -910,12 +927,23 @@ struct App {
     if (showNew) buildNewModal(r);
     if (showFonts) buildFontModal(r);
     if (showSprites) buildSpriteModal(r);
+    if (showSaveConfirmation) buildSaveModal(r);
     ui.changeView(editor);
   }
-  void buildNewModal(ContainerId r) {
-    auto shield = box(r, 0, 0, width, height, dark);
+  void buildSaveModal(ContainerId r) {
+    auto shield = box(r, 0, 0, width, height, overlay);
     ui.setHitBackground(shield, true);
-    auto dialog = box(r, 350, 205, 580, 350, dark);
+    auto dialog = box(r, 350, 245, 580, 310, dialogStyle);
+    label(dialog, "Save project?", 26, 28, 520, 40);
+    label(dialog, "Write changes to " + path.filename().string() + "?",
+          26, 100, 528, 64);
+    button(dialog, "Cancel", cancelSaveAction, 188, 224, 150, 44);
+    button(dialog, "Save", confirmSaveAction, 352, 224, 176, 44, accent);
+  }
+  void buildNewModal(ContainerId r) {
+    auto shield = box(r, 0, 0, width, height, overlay);
+    ui.setHitBackground(shield, true);
+    auto dialog = box(r, 350, 205, 580, 350, dialogStyle);
     label(dialog, "New style", 26, 20, 520, 38);
     label(dialog, "Component", 26, 82, 160, 32);
     newCategoryCombo = combo(dialog, {categories.begin(), categories.end()}, categoryAction,
@@ -926,9 +954,9 @@ struct App {
     button(dialog, "Create", modalConfirm, 352, 240, 176, 44, accent);
   }
   void buildFontModal(ContainerId r) {
-    auto shield = box(r, 0, 0, width, height, dark);
+    auto shield = box(r, 0, 0, width, height, overlay);
     ui.setHitBackground(shield, true);
-    auto dialog = box(r, 170, 88, 940, 624, dark);
+    auto dialog = box(r, 170, 88, 940, 624, dialogStyle);
     label(dialog, "Project fonts", 24, 18, 500, 36);
     listedFonts = sortedKeys(fonts());
     if ((selectedFont.empty() || !fonts().contains(selectedFont)) &&
@@ -942,7 +970,7 @@ struct App {
          i < std::min(listedFonts.size(), (fontPage + 1) * perPage); ++i)
       button(list, listedFonts[i], fontListActionBase + uint32_t(i),
              12, 46 + float((i % perPage) * 45), 226, 38,
-             !creatingFont && listedFonts[i] == selectedFont ? selectedStyle : field);
+             !creatingFont && listedFonts[i] == selectedFont ? selectedStyle : buttonStyle);
     button(list, "<", fontPreviousAction, 12, 422, 50, 34);
     label(list, std::to_string(fontPage + 1) + " / " +
           std::to_string(std::max<size_t>(1, (listedFonts.size() + perPage - 1) / perPage)),
@@ -979,9 +1007,9 @@ struct App {
     button(dialog, "Close", modalCancel, 824, 558, 92, 42);
   }
   void buildSpriteModal(ContainerId r) {
-    auto shield = box(r, 0, 0, width, height, dark);
+    auto shield = box(r, 0, 0, width, height, overlay);
     ui.setHitBackground(shield, true);
-    auto dialog = box(r, 170, 88, 940, 624, dark);
+    auto dialog = box(r, 170, 88, 940, 624, dialogStyle);
     label(dialog, "Project sprites", 24, 18, 500, 36);
     listedSprites = sortedKeys(sprites());
     if ((selectedSprite.empty() || !sprites().contains(selectedSprite)) &&
@@ -995,7 +1023,7 @@ struct App {
          i < std::min(listedSprites.size(), (spritePage + 1) * perPage); ++i)
       button(list, listedSprites[i], spriteListActionBase + uint32_t(i),
              12, 46 + float((i % perPage) * 45), 226, 38,
-             !creatingSprite && listedSprites[i] == selectedSprite ? selectedStyle : field);
+             !creatingSprite && listedSprites[i] == selectedSprite ? selectedStyle : buttonStyle);
     button(list, "<", spritePreviousAction, 12, 422, 50, 34);
     label(list, std::to_string(spritePage + 1) + " / " +
           std::to_string(std::max<size_t>(1, (listedSprites.size() + perPage - 1) / perPage)),
@@ -1448,8 +1476,14 @@ struct App {
       else if (a == browseSpriteAction) browseSpriteDefinition();
       else if (a == browseFontAction) browseFontFile();
       else if (a == newProjectAction) browseNewProject();
+      else if (a == pickerCancelAction) {
+        if (editor.valid() && !path.empty()) ui.changeView(editor);
+        else quitRequested = true;
+      }
       else if (a == openAction) { auto in = ui.input(pathInput); if (in) openFile(in->text); }
-      else if (a == saveAction) save();
+      else if (a == saveAction) { showSaveConfirmation = true; buildEditor(); }
+      else if (a == confirmSaveAction) { showSaveConfirmation = false; save(); }
+      else if (a == cancelSaveAction) { showSaveConfirmation = false; buildEditor(); }
       else if (a == backAction) { buildPicker(); ui.changeView(picker); }
       else if (a == newAction) { showNew = true; showFonts = showSprites = false; buildEditor(); }
       else if (a == fontsAction) {
@@ -1516,7 +1550,7 @@ struct App {
     target.endPass();
     if (!gpu.renderer().render(*frame)) return SDL_APP_FAILURE;
     events();
-    return SDL_APP_CONTINUE;
+    return quitRequested ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
   }
 };
 } // namespace

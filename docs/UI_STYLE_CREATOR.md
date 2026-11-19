@@ -14,6 +14,12 @@ The creator uses basic solid colors for its own interface. Its editable document
 
 Run `build/duskui_style_creator` to choose a file, or pass its path as the first argument. Click **New Project** to choose a path and create an empty UI resource JSON file; the editor opens it immediately. The editor writes the selected file when **Save** is clicked. **Fonts** lists the project fonts and lets you add, edit, remove, and choose the default font. Browse for a font file; the picker starts in `assets/fonts`, and files selected elsewhere are copied there. Font paths are relative to the UI JSON file. **Sprites** lists the project sprites and lets you add, edit, and remove sprite definitions. Browse for a sprite definition JSON file; the picker starts in `assets/sprites`, and files selected elsewhere are copied there. The animation menu lists the states in the selected file, and a blank name is filled from `texture.name`. Definition paths in the UI JSON resolve from its directory, or `assets/sprites` for the bundled demo. A font or sprite referenced by a style cannot be deleted. The property panel scrolls to show all state colors.
 
+The project picker has a **Cancel** button. It closes the application before a project is opened, or returns to the current editor when reached through the editor's **Open** button.
+
+Clicking **Save** in the editor opens a confirmation dialog showing the project file name. **Cancel** keeps the current edits in memory; **Save** writes them to the file.
+
+The builder's own dark theme is defined in `assets/ui/style_creator_theme.json`. It provides separate styles for panels, dialogs, buttons, text fields, and menus. Button styles define distinct hover and focus colors.
+
 For a nine-slice style, the preview shows the source sprite with orange slice guides above the styled component. The guides move as you edit the `slice` values; the component below uses the current `slice` and `dest` values.
 
 Sprite and nine-slice button styles require a Standard sprite. Hover, pressed, focused, and disabled can each select another imported sprite; leaving a state at `(standard)` uses the Standard sprite. Nine-slice states share the style's `slice` and `dest` values. In JSON, the Standard sprite is `sprite`, and optional state sprite names go in `states`, for example `"states": {"hover": "hoverSkin"}`.

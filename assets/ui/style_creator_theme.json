@@ -1,0 +1,85 @@
+{
+  "defaultFont": "chrome",
+  "fonts": {
+    "chrome": {
+      "path": "../fonts/DejaVuSans.ttf",
+      "fontsize": 18,
+      "generateGlyphs": true
+    }
+  },
+  "styles": {
+    "container": {
+      "background": {"type": "solid", "color": [0.055, 0.069, 0.094, 1]},
+      "panel": {"type": "solid", "color": [0.105, 0.129, 0.169, 1]},
+      "stage": {"type": "solid", "color": [0.075, 0.094, 0.125, 1]},
+      "overlay": {"type": "solid", "color": [0.025, 0.035, 0.055, 0.93]},
+      "dialog": {"type": "solid", "color": [0.12, 0.15, 0.195, 1]},
+      "sliceGuide": {"type": "solid", "color": [1, 0.49, 0.19, 1]}
+    },
+    "button": {
+      "standard": {
+        "type": "solid", "font": "chrome", "textColor": [0.91, 0.94, 0.98, 1],
+        "color": [0.19, 0.24, 0.31, 1],
+        "states": {
+          "hover": [0.26, 0.33, 0.43, 1],
+          "pressed": [0.13, 0.18, 0.25, 1],
+          "focused": [0.27, 0.35, 0.48, 1],
+          "disabled": [0.13, 0.16, 0.2, 1]
+        }
+      },
+      "accent": {
+        "type": "solid", "font": "chrome", "textColor": [0.97, 0.99, 1, 1],
+        "color": [0.08, 0.38, 0.56, 1],
+        "states": {
+          "hover": [0.11, 0.49, 0.69, 1],
+          "pressed": [0.06, 0.29, 0.43, 1],
+          "focused": [0.14, 0.43, 0.7, 1],
+          "disabled": [0.12, 0.23, 0.3, 1]
+        }
+      },
+      "selected": {
+        "type": "solid", "font": "chrome", "textColor": [1, 1, 1, 1],
+        "color": [0.16, 0.39, 0.55, 1],
+        "states": {
+          "hover": [0.2, 0.48, 0.65, 1],
+          "pressed": [0.11, 0.31, 0.45, 1],
+          "focused": [0.22, 0.44, 0.69, 1],
+          "disabled": [0.12, 0.22, 0.29, 1]
+        }
+      },
+      "danger": {
+        "type": "solid", "font": "chrome", "textColor": [1, 0.94, 0.94, 1],
+        "color": [0.48, 0.18, 0.23, 1],
+        "states": {
+          "hover": [0.62, 0.23, 0.29, 1],
+          "pressed": [0.37, 0.13, 0.18, 1],
+          "focused": [0.58, 0.26, 0.34, 1],
+          "disabled": [0.24, 0.15, 0.17, 1]
+        }
+      }
+    },
+    "input": {
+      "field": {
+        "type": "solid", "font": "chrome", "textColor": [0.94, 0.96, 0.99, 1],
+        "color": [0.15, 0.19, 0.25, 1],
+        "states": {
+          "hover": [0.19, 0.24, 0.31, 1],
+          "focused": [0.18, 0.28, 0.4, 1],
+          "disabled": [0.11, 0.14, 0.18, 1]
+        }
+      }
+    },
+    "combo": {
+      "field": {
+        "type": "solid", "font": "chrome", "textColor": [0.94, 0.96, 0.99, 1],
+        "color": [0.15, 0.19, 0.25, 1],
+        "states": {
+          "hover": [0.21, 0.27, 0.35, 1],
+          "pressed": [0.12, 0.17, 0.23, 1],
+          "focused": [0.19, 0.31, 0.44, 1],
+          "disabled": [0.11, 0.14, 0.18, 1]
+        }
+      }
+    }
+  }
+}

@@ -21,7 +21,7 @@
   "styles": {
     "button": {
       "Standard Button": {
-        "color": [1, 1, 0, 1],
+        "color": [0.10000000000000001, 0.20000000000000001, 0.5, 1],
         "font": "Dejavu",
         "textColor": [0, 0, 0, 1],
         "type": "solid"
