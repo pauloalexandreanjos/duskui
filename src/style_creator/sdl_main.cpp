@@ -119,7 +119,7 @@ struct App {
   ResourceId sourcePreviewResource{}, sourcePreviewFor{};
   Rect sourcePreviewFrame{};
   ImageId sliceSourceImage{};
-  std::array<ContainerId, 4> sliceGuides{};
+  float viewportWidth = width, viewportHeight = height;
   JsonDocument document;
   JsonDocument chromeTheme;
   JsonValue root{JsonValue::Object{}};
@@ -154,6 +154,12 @@ struct App {
   StyleId dark{}, panel{}, field{}, overlay{}, dialogStyle{},
           buttonStyle{}, inputStyle{}, comboStyle{}, accent{},
           selectedStyle{}, red{}, sliceGuide{};
+
+  void setViewport(float w, float h) {
+    viewportWidth = std::max(0.f, w);
+    viewportHeight = std::max(0.f, h);
+    ui.setViewport(viewportWidth, viewportHeight);
+  }
 
   static void dialogCallback(void *userdata, const char *const *files, int) {
     std::unique_ptr<DialogRequest> request(static_cast<DialogRequest *>(userdata));
@@ -258,7 +264,7 @@ struct App {
                                    "/external/duskgpu/shaders")) return false;
     gpu.getDevice().getWindow(gpu.windowId())
                                    .setWindowTitle("DuskUI Style Creator");
-    ui.setViewport(width, height);
+    setViewport(width, height);
     auto theme = loadUIJson(ui, fs::path(DUSKUI_ASSET_ROOT) /
                             "assets/ui/style_creator_theme.json",
                             {.renderer = &gpu.renderer(),
@@ -799,14 +805,25 @@ struct App {
       }
     }
   }
-  void updateSliceGuides(const NineSlice &slice) {
+  void drawSliceGuides(Target &target) {
+    if (!editor.valid() || ui.activeView() != editor || showNew || showFonts ||
+        showSprites || showSaveConfirmation || viewportWidth <= 0 ||
+        viewportHeight <= 0 || target.width() <= 0 || target.height() <= 0)
+      return;
+    auto *definition = selectedDefinition();
+    if (!definition || string(*definition, "type") != "nine_slice")
+      return;
+    const Style *style = ui.style(document.styles.at(selected.category).at(selected.name));
     const Image *image = ui.image(sliceSourceImage);
     const Element *imageElement = image ? ui.element(image->placement) : nullptr;
-    if (!imageElement || sourcePreviewFrame.w <= 0 || sourcePreviewFrame.h <= 0)
+    if (!style || !imageElement || imageElement->clip.w <= 0 ||
+        imageElement->clip.h <= 0 || sourcePreviewFrame.w <= 0 ||
+        sourcePreviewFrame.h <= 0)
       return;
-    const Placement &imagePlacement = imageElement->placement;
-    const float imageX = imagePlacement.x, imageY = imagePlacement.y;
-    const float imageW = imagePlacement.width, imageH = imagePlacement.height;
+    const NineSlice &slice = style->nineSlice;
+    const Rect &imageRect = imageElement->rect;
+    const float imageX = imageRect.x, imageY = imageRect.y;
+    const float imageW = imageRect.w, imageH = imageRect.h;
     const float scaleX = imageW / sourcePreviewFrame.w;
     const float scaleY = imageH / sourcePreviewFrame.h;
     const float left = std::clamp(slice.left, 0.f, sourcePreviewFrame.w);
@@ -817,16 +834,26 @@ struct App {
       return std::clamp(position - 1.f, origin,
                         origin + std::max(0.f, length - 2.f));
     };
-    const std::array<Placement, 4> positions{
-        p(guidePosition(imageX + left * scaleX, imageX, imageW), imageY, 2, imageH),
-        p(guidePosition(imageX + (sourcePreviewFrame.w - right) * scaleX,
-                        imageX, imageW), imageY, 2, imageH),
-        p(imageX, guidePosition(imageY + top * scaleY, imageY, imageH), imageW, 2),
-        p(imageX, guidePosition(imageY + (sourcePreviewFrame.h - bottom) * scaleY,
-                                imageY, imageH), imageW, 2)};
-    for (size_t i = 0; i < sliceGuides.size(); ++i)
-      if (auto *guide = ui.container(sliceGuides[i]))
-        ui.setPlacement(guide->placement, positions[i]);
+    const std::array<Rect, 4> guides{
+        Rect{guidePosition(imageX + left * scaleX, imageX, imageW), imageY, 2, imageH},
+        Rect{guidePosition(imageX + (sourcePreviewFrame.w - right) * scaleX,
+                           imageX, imageW), imageY, 2, imageH},
+        Rect{imageX, guidePosition(imageY + top * scaleY, imageY, imageH), imageW, 2},
+        Rect{imageX, guidePosition(imageY + (sourcePreviewFrame.h - bottom) * scaleY,
+                                   imageY, imageH), imageW, 2}};
+    const float targetScaleX = float(target.width()) / viewportWidth;
+    const float targetScaleY = float(target.height()) / viewportHeight;
+    auto toPixels = [&](Rect rect) {
+      return Rect{rect.x * targetScaleX, rect.y * targetScaleY,
+                  rect.w * targetScaleX, rect.h * targetScaleY};
+    };
+    target.scissor(toPixels(imageElement->clip));
+    const Style *guideStyle = ui.style(sliceGuide);
+    const Color guideColor = guideStyle ? guideStyle->backgroundColor
+                                        : Color(1, .49f, .19f, 1);
+    for (Rect guide : guides)
+      gpu.renderer().drawRect(target, toPixels(guide), guideColor);
+    target.disableScissor();
   }
   void buildNineSliceSource(ContainerId stage, const Style &style) {
     label(stage, "Source sprite and slice lines", 20, 12, 500, 32);
@@ -858,14 +885,9 @@ struct App {
     sliceSourceImage = ui.createImage(sourcePreviewResource);
     ui.addImage(sourcePanel, sliceSourceImage, Layer::Inner,
                 p(imageX, imageY, imageW, imageH));
-    for (size_t i = 0; i < sliceGuides.size(); ++i)
-      sliceGuides[i] = box(sourcePanel, imageX, imageY,
-                           i < 2 ? 2 : imageW, i < 2 ? imageH : 2, sliceGuide);
-    updateSliceGuides(style.nineSlice);
   }
   void buildPreview(ContainerId parent) {
     sliceSourceImage = {};
-    sliceGuides = {};
     auto *def = selectedDefinition();
     if (!def) { label(parent, "Create a style to begin", 46, 80, 500, 40); return; }
     StyleId sid = document.styles.at(selected.category).at(selected.name);
@@ -1145,9 +1167,6 @@ struct App {
     }
     (*a)[prop.index] = value(*n);
     makeStyle(selected);
-    if (prop.key == "slice")
-      updateSliceGuides(ui.style(document.styles.at(selected.category)
-                                      .at(selected.name))->nineSlice);
     dirty = true;
     status = "Unsaved changes";
   }
@@ -1598,6 +1617,7 @@ struct App {
     target.clear().color(Color(.06f, .07f, .10f, 1)).beginPass();
     ui.buildRenderCommands();
     ui.submitRenderCommands(gpu.renderer(), *frame, target, gpu.renderer().textures());
+    drawSliceGuides(target);
     target.endPass();
     if (!gpu.renderer().render(*frame)) return SDL_APP_FAILURE;
     events();
@@ -1617,7 +1637,7 @@ SDL_AppResult SDL_AppEvent(void *state, SDL_Event *event) {
   auto &app = *static_cast<App *>(state);
   if (event->type == SDL_EVENT_QUIT) return SDL_APP_SUCCESS;
   if (event->type == SDL_EVENT_WINDOW_RESIZED)
-    app.ui.setViewport(float(event->window.data1), float(event->window.data2));
+    app.setViewport(float(event->window.data1), float(event->window.data2));
   app.ui.processEvent(*event, app.gpu.getDevice().getWindow(app.gpu.windowId()).pointer());
   app.events();
   return SDL_APP_CONTINUE;
