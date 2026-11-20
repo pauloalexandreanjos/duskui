@@ -200,6 +200,17 @@ static void demoJsonLoadingTest() {
                                        : scenario == 3 ? "alignment_gallery"
                                                        : "main_input"));
       ui.update();
+      if (scenario == 4) {
+        auto textbox = mounted.textboxes.at("main_textbox");
+        assert(ui.textbox(textbox)->font == loaded.document.glyphFont);
+        ui.buildRenderCommands();
+        bool multiline = false;
+        for (const auto &command : ui.commands())
+          multiline |= command.type == CommandType::DrawText &&
+                       command.multiline &&
+                       command.text == "First line\nSecond line";
+        assert(multiline);
+      }
     }
     auto styleView = ui.createView("Style paints");
     auto styleRoot = ui.rootContainer(styleView);
@@ -860,6 +871,74 @@ static void inputTests() {
   assert(ui.remove(field.value));
   assert(!ui.input(input));
 }
+static void textboxTests() {
+  UIContext ui;
+  auto root = ui.rootContainer(ui.createView("textbox"));
+  Style style;
+  style.backgroundType = BackgroundType::SolidColor;
+  style.text = Color(.6f, .8f, 1.f, 1.f);
+  auto box = ui.createTextbox("Write here", 77);
+  assert(ui.setTextboxStyle(box, ui.createStyle(style)));
+  assert(ui.setTextboxText(box, "one\ntwo"));
+  auto placed = ui.addTextbox(root, box, Layer::Inner, {10, 20, 220, 100});
+  assert(placed);
+  SDL_Event down{};
+  down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+  down.button.button = SDL_BUTTON_LEFT;
+  down.button.x = 20;
+  down.button.y = 30;
+  assert(ui.processEvent(down));
+  SDL_Event up{};
+  up.type = SDL_EVENT_MOUSE_BUTTON_UP;
+  up.button.button = SDL_BUTTON_LEFT;
+  up.button.x = 20;
+  up.button.y = 30;
+  assert(ui.processEvent(up));
+  ui.buildRenderCommands();
+  bool drewMultiline = false;
+  for (const auto &command : ui.commands()) {
+    if (command.type != CommandType::DrawText || !command.multiline)
+      continue;
+    assert(command.editable && command.textbox == box);
+    assert(command.text == "one\ntwo");
+    assert(near(command.rect.x, 15) && near(command.rect.y, 25));
+    assert(near(command.color.green(), .8f));
+    drewMultiline = true;
+  }
+  assert(drewMultiline);
+  SDL_Event key{};
+  key.type = SDL_EVENT_KEY_DOWN;
+  key.key.key = SDLK_RETURN;
+  assert(ui.processEvent(key));
+  assert(ui.textbox(box)->text == "one\ntwo\n");
+  SDL_Event text{};
+  text.type = SDL_EVENT_TEXT_INPUT;
+  text.text.text = "third";
+  assert(ui.processEvent(text));
+  assert(ui.textbox(box)->text == "one\ntwo\nthird");
+  key.key.key = SDLK_UP;
+  assert(ui.processEvent(key));
+  assert(ui.textbox(box)->cursor == 7);
+  key.key.mod = SDL_KMOD_SHIFT;
+  assert(ui.processEvent(key));
+  assert(ui.textbox(box)->cursor == 3 && ui.textbox(box)->anchor == 7);
+  key.key.mod = 0;
+  key.key.key = SDLK_BACKSPACE;
+  assert(ui.processEvent(key));
+  assert(ui.textbox(box)->text == "one\nthird");
+  key.key.mod = SDL_KMOD_CTRL;
+  key.key.key = SDLK_RETURN;
+  assert(ui.processEvent(key));
+  bool submitted = false, changed = false;
+  for (const auto &event : ui.drainEvents()) {
+    submitted |= event.type == UIEventType::Submit && event.actionId == 77 &&
+                 event.source.type == ComponentType::Textbox;
+    changed |= event.type == UIEventType::ValueChanged && event.actionId == 77;
+  }
+  assert(submitted && changed);
+  assert(ui.remove(placed.value));
+  assert(!ui.textbox(box));
+}
 static void comboIndicatorTests() {
   UIContext ui;
   ui.setViewport(300, 240);
@@ -1181,6 +1260,7 @@ int main() {
   systemCursorIntegrationTest();
   dragTests();
   inputTests();
+  textboxTests();
   comboIndicatorTests();
   comboPopupTests();
   disabledButtonTests();

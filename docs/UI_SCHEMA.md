@@ -39,13 +39,15 @@ Use `JsonLoadOptions::resourcePrefix` when loading multiple files into the same 
 }
 ```
 
-Font `path` is relative to the UI JSON file and `fontsize` must be positive. Only one font may use `generateGlyphs: true`; inputs need this font for editable text. An input style's `font`, when present, must name that glyph font. `defaultFont` must name a defined font. When omitted, the loader chooses the alphabetically first font without `generateGlyphs`, or the glyph font if it is the only one.
+Font `path` is relative to the UI JSON file and `fontsize` must be positive. Only one font may use `generateGlyphs: true`; inputs and textboxes need this font for editable text. An input style's `font`, when present, must name that glyph font. `defaultFont` must name a defined font. When omitted, the loader chooses the alphabetically first font without `generateGlyphs`, or the glyph font if it is the only one.
 
 A sprite `definition` path is relative to the UI JSON file, or to `JsonLoadOptions::spriteDirectory` when supplied. `animation` must name a state in that sprite definition. Sprite names can be referenced by styles or passed to `createImage` in C++.
 
 ## Component style groups
 
 `styles` contains the groups `button`, `window`, `container`, `label`, `input`, `combo`, `image`, and `scrollbar`. Each group maps arbitrary style names to definitions. Group names and style names are separate: a `button` style named `primary` is accessed as `document.styles.at("button").at("primary")`.
+
+Textboxes reuse styles from the `input` group; no `textbox` style group is needed.
 
 Every style uses the same paint fields:
 

@@ -91,6 +91,22 @@ struct Builder {
     result.inputs.emplace(name, id);
     result.elements.emplace(name, attached.value);
   }
+  void textbox(ContainerId parent, std::string_view name,
+               std::string placeholder, uint32_t action, Placement p,
+               Layer layer, std::string_view styleName,
+               std::string initialText) {
+    auto id = ui.createTextbox(std::move(placeholder), action);
+    if (!styleName.empty())
+      check(ui.setTextboxStyle(id, style("input", styleName)), name);
+    if (resources.glyphFont != INVALID_FONT)
+      check(ui.setTextboxFont(id, resources.glyphFont), name);
+    if (!initialText.empty())
+      check(ui.setTextboxText(id, std::move(initialText)), name);
+    auto attached = ui.addTextbox(parent, id, layer, p);
+    check(bool(attached), name);
+    result.textboxes.emplace(name, id);
+    result.elements.emplace(name, attached.value);
+  }
   void combo(ContainerId parent, std::string_view name,
              std::vector<std::string> items, uint32_t action, size_t lines,
              Placement p, Layer layer, std::string_view styleName,
@@ -497,6 +513,14 @@ DemoViews buildViews(UIContext &ui, const JsonDocument &resources,
              Placement{80, 285, 130, 42, Alignment::Start, Alignment::Start,
                        true, true},
              Layer::Inner, "button", "", true);
+    b.label(menuRoot, "textbox_heading", "Textbox - Enter adds a line; Ctrl+Enter submits",
+            Placement{80, 350, 700, 32, Alignment::Start, Alignment::Start,
+                      true, true},
+            Layer::Inner, "label", "");
+    b.textbox(menuRoot, "main_textbox", "Write multiple lines here", 44,
+              Placement{80, 390, 520, 170, Alignment::Start, Alignment::Start,
+                        true, true},
+              Layer::Inner, "control", "First line\nSecond line");
   }
   auto game = b.ui.createView("Gameplay");
   b.result.views.emplace("game", game);

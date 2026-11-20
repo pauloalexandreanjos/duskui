@@ -118,6 +118,8 @@ struct App {
         }
       } else if (event.type == UIEventType::ValueChanged) {
         SDL_Log("Value changed: action %u", event.actionId);
+      } else if (event.type == UIEventType::Submit) {
+        SDL_Log("Submitted: action %u", event.actionId);
       }
     }
   }

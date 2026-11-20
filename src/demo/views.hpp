@@ -10,6 +10,7 @@ struct DemoViews {
   std::unordered_map<std::string, ButtonId> buttons;
   std::unordered_map<std::string, LabelId> labels;
   std::unordered_map<std::string, InputId> inputs;
+  std::unordered_map<std::string, TextboxId> textboxes;
   std::unordered_map<std::string, ComboId> combos;
   std::unordered_map<std::string, ImageId> images;
 };

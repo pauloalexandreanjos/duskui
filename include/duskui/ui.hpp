@@ -23,6 +23,7 @@ struct ElementTag {};
 struct ButtonTag {};
 struct LabelTag {};
 struct InputTag {};
+struct TextboxTag {};
 struct ComboTag {};
 struct ImageTag {};
 struct StyleTag {};
@@ -33,6 +34,7 @@ using ElementId = Handle<ElementTag>;
 using ButtonId = Handle<ButtonTag>;
 using LabelId = Handle<LabelTag>;
 using InputId = Handle<InputTag>;
+using TextboxId = Handle<TextboxTag>;
 using ComboId = Handle<ComboTag>;
 using ImageId = Handle<ImageTag>;
 using StyleId = Handle<StyleTag>;
@@ -116,6 +118,7 @@ enum class ComponentType : uint8_t {
   Combo,
   Label,
   Input,
+  Textbox,
   Image
 };
 enum class Layer : uint8_t { Inner, Outer };
@@ -236,12 +239,15 @@ struct Input {
   uint32_t actionId = 0;
   FontId font = INVALID_FONT;
   size_t cursor = 0, anchor = 0, maxBytes = 1024;
-  // Horizontal offset in target pixels, updated while rendering.
+  // Text offsets in target pixels, updated while rendering.
   float scrollX = 0;
+  float scrollY = 0;
   StyleId style{};
   ElementId placement{};
   bool readOnly = false;
 };
+// A textbox has the same editable state as an input, in a separate typed pool.
+using Textbox = Input;
 struct Combo {
   std::vector<std::string> items;
   std::vector<TextId> rasterizedItems;
@@ -284,11 +290,12 @@ struct Command {
   Color color = Color::white();
   ResourceId resource{};
   InputId input{};
+  TextboxId textbox{};
   NineSlice nineSlice{};
   TextId textTexture = INVALID_TEXT;
   std::string text;
   size_t cursor = 0, anchor = 0;
-  bool editable = false, placeholder = false, grayscale = false,
+  bool editable = false, multiline = false, placeholder = false, grayscale = false,
        centered = false;
 };
 enum Dirty : uint8_t { Clean = 0, Layout = 1, Visual = 2, InputDirty = 4 };
@@ -309,6 +316,7 @@ public:
   ButtonId createButton(std::string text, uint32_t actionId = 0);
   LabelId createLabel(std::string text);
   InputId createInput(std::string placeholder = {}, uint32_t actionId = 0);
+  TextboxId createTextbox(std::string placeholder = {}, uint32_t actionId = 0);
   ComboId createCombo(std::vector<std::string> items, uint32_t actionId = 0,
                       size_t visibleLines = 5);
   ImageId createImage(ResourceId resource);
@@ -340,6 +348,10 @@ public:
   Result<ElementId> addInput(ContainerId parent, InputId child, Layer l,
                              Placement p) {
     return add(parent, componentRef(ComponentType::Input, child), l, p);
+  }
+  Result<ElementId> addTextbox(ContainerId parent, TextboxId child, Layer l,
+                               Placement p) {
+    return add(parent, componentRef(ComponentType::Textbox, child), l, p);
   }
   Result<ElementId> addCombo(ContainerId parent, ComboId child, Layer l,
                              Placement p) {
@@ -375,6 +387,8 @@ public:
   bool setImageStyle(ImageId, StyleId);
   bool setInputStyle(InputId, StyleId);
   bool setInputFont(InputId, FontId);
+  bool setTextboxStyle(TextboxId, StyleId);
+  bool setTextboxFont(TextboxId, FontId);
   bool setComboStyle(ComboId, StyleId);
   bool setComboScrollbarStyles(ComboId, StyleId track, StyleId thumb);
   bool setComboFont(ComboId, FontId);
@@ -382,6 +396,7 @@ public:
   bool setLabelColor(LabelId, Color);
   bool setLabelFont(LabelId, FontId);
   bool setInputText(InputId, std::string);
+  bool setTextboxText(TextboxId, std::string);
   void setViewport(float width, float height);
   void update(float deltaSeconds = 0);
   void prepareStaticText(Renderer &, Window &, FontId);
@@ -403,6 +418,7 @@ public:
   const Image *image(ImageId id) const { return images_.tryGet(id); }
   const Resource *resource(ResourceId id) const { return resources_.tryGet(id); }
   const Input *input(InputId id) const { return inputs_.tryGet(id); }
+  const Textbox *textbox(TextboxId id) const { return textboxes_.tryGet(id); }
   const Combo *combo(ComboId id) const { return combos_.tryGet(id); }
   uint64_t layoutPasses() const { return layoutPasses_; }
   void forceLayout() {
@@ -418,6 +434,7 @@ private:
   ResizeGrip resizeGripAt(float x, float y);
   void setResizeCursor(std::optional<SDL_SystemCursor> cursor);
   bool valid(ComponentRef) const;
+  Input *editable(ComponentRef);
   uint32_t actionFor(ComponentRef) const;
   ElementId attached(ComponentRef) const;
   void setAttached(ComponentRef, ElementId);
@@ -447,6 +464,7 @@ private:
   ComponentPool<Button, ButtonTag> buttons_;
   ComponentPool<Label, LabelTag> labels_;
   ComponentPool<Input, InputTag> inputs_;
+  ComponentPool<Textbox, TextboxTag> textboxes_;
   ComponentPool<Combo, ComboTag> combos_;
   ComponentPool<Image, ImageTag> images_;
   ComponentPool<Style, StyleTag> styles_;
