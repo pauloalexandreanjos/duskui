@@ -435,6 +435,7 @@ private:
   void setResizeCursor(std::optional<SDL_SystemCursor> cursor);
   bool valid(ComponentRef) const;
   Input *editable(ComponentRef);
+  size_t textCursorAt(ElementId, float x, float y) const;
   uint32_t actionFor(ComponentRef) const;
   ElementId attached(ComponentRef) const;
   void setAttached(ComponentRef, ElementId);
@@ -489,6 +490,20 @@ private:
   uint64_t layoutPasses_ = 0;
   std::vector<Command> commands_;
   std::vector<Rect> clipStack_;
+  struct TextHitStop {
+    size_t byte = 0, row = 0;
+    float x = 0;
+  };
+  struct TextHitCache {
+    ElementId element{};
+    FontId font = INVALID_FONT;
+    std::string text;
+    Rect elementRect{}, textRect{};
+    float scaleX = 1, scaleY = 1, scrollX = 0, scrollY = 0,
+          lineHeight = 1;
+    std::vector<TextHitStop> stops;
+  };
+  std::vector<TextHitCache> textHitCaches_;
   std::vector<UIEvent> events_;
 };
 } // namespace dusk::ui

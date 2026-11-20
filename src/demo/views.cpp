@@ -521,6 +521,11 @@ DemoViews buildViews(UIContext &ui, const JsonDocument &resources,
               Placement{80, 390, 520, 170, Alignment::Start, Alignment::Start,
                         true, true},
               Layer::Inner, "control", "First line\nSecond line");
+    b.label(menuRoot, "selection_hint",
+            "Drag to select; Ctrl/Cmd+A, C, X, V for clipboard",
+            Placement{80, 580, 800, 32, Alignment::Start, Alignment::Start,
+                      true, true},
+            Layer::Inner, "label", "");
   }
   auto game = b.ui.createView("Gameplay");
   b.result.views.emplace("game", game);

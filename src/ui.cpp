@@ -1,5 +1,6 @@
 #include <cmath>
 #include <duskui/ui.hpp>
+#include <iterator>
 #include <utility>
 
 namespace dusk::ui {
@@ -277,6 +278,46 @@ Input *UIContext::editable(ComponentRef r) {
   if (r.type == ComponentType::Textbox)
     return textboxes_.tryGet({r.index, r.generation});
   return nullptr;
+}
+size_t UIContext::textCursorAt(ElementId id, float x, float y) const {
+  const auto *element = elements_.tryGet(id);
+  if (!element)
+    return 0;
+  const auto ref = element->component;
+  const Input *input = ref.type == ComponentType::Input
+                           ? inputs_.tryGet({ref.index, ref.generation})
+                       : ref.type == ComponentType::Textbox
+                           ? textboxes_.tryGet({ref.index, ref.generation})
+                           : nullptr;
+  if (!input)
+    return 0;
+  const auto it = std::find_if(textHitCaches_.begin(), textHitCaches_.end(),
+                               [&](const TextHitCache &cache) {
+                                 return cache.element == id;
+                               });
+  if (it == textHitCaches_.end() || it->text != input->text ||
+      it->font != input->font ||
+      it->elementRect.x != element->rect.x ||
+      it->elementRect.y != element->rect.y ||
+      it->elementRect.w != element->rect.w ||
+      it->elementRect.h != element->rect.h || it->stops.empty())
+    return input->text.size();
+  const float px = (x - it->textRect.x) * it->scaleX + it->scrollX;
+  const float py = (y - it->textRect.y) * it->scaleY + it->scrollY;
+  const size_t lastRow = it->stops.back().row;
+  const size_t row = py <= 0 ? 0 : std::min(lastRow, size_t(py / it->lineHeight));
+  size_t closest = 0;
+  float distance = std::numeric_limits<float>::infinity();
+  for (const auto &stop : it->stops) {
+    if (stop.row != row)
+      continue;
+    const float delta = std::abs(stop.x - px);
+    if (delta < distance) {
+      distance = delta;
+      closest = stop.byte;
+    }
+  }
+  return closest;
 }
 uint32_t UIContext::actionFor(ComponentRef r) const {
   switch (r.type) {
@@ -1601,6 +1642,54 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
   auto scale = [&](Rect r) {
     return Rect{r.x * scaleX, r.y * scaleY, r.w * scaleX, r.h * scaleY};
   };
+  std::erase_if(textHitCaches_, [&](const TextHitCache &cache) {
+    return !elements_.contains(cache.element);
+  });
+  auto cacheTextHits = [&](Input &input, const Command &command,
+                           float lineHeight) {
+    auto *element = elements_.tryGet(input.placement);
+    if (!element)
+      return;
+    auto it = std::find_if(textHitCaches_.begin(), textHitCaches_.end(),
+                           [&](const TextHitCache &cache) {
+                             return cache.element == input.placement;
+                           });
+    if (it == textHitCaches_.end()) {
+      textHitCaches_.emplace_back();
+      it = std::prev(textHitCaches_.end());
+      it->element = input.placement;
+    }
+    if (it->stops.empty() || it->text != input.text || it->font != input.font) {
+      it->text = input.text;
+      it->font = input.font;
+      it->stops.clear();
+      it->stops.push_back({0, 0, 0});
+      size_t row = 0, lineStart = 0;
+      for (size_t at = 0; at < it->text.size();) {
+        size_t next = at + 1;
+        while (next < it->text.size() &&
+               (static_cast<unsigned char>(it->text[next]) & 0xc0) == 0x80)
+          ++next;
+        if (it->text[at] == '\n') {
+          ++row;
+          lineStart = next;
+          it->stops.push_back({next, row, 0});
+        } else {
+          const float x = renderer.measureTextGlyphs(
+              std::string_view(it->text).substr(lineStart, next - lineStart)).w;
+          it->stops.push_back({next, row, x});
+        }
+        at = next;
+      }
+    }
+    it->elementRect = element->rect;
+    it->textRect = command.rect;
+    it->scaleX = scaleX;
+    it->scaleY = scaleY;
+    it->scrollX = input.scrollX;
+    it->scrollY = input.scrollY;
+    it->lineHeight = std::max(1.f, lineHeight);
+  };
   clipStack_.clear();
   Rect current = viewport(viewportW_, viewportH_);
   for (const auto &c : commands_) {
@@ -1707,6 +1796,7 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
           scrollY = caretY + lineHeight - availableH;
         box->scrollX = scrollX = std::clamp(scrollX, 0.f, maxScrollX);
         box->scrollY = scrollY = std::clamp(scrollY, 0.f, maxScrollY);
+        cacheTextHits(*box, c, lineHeight);
         const float baseX = c.rect.x * scaleX - scrollX;
         const float baseY = c.rect.y * scaleY - scrollY;
         if (c.editable && !c.placeholder && c.cursor != c.anchor) {
@@ -1719,14 +1809,19 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
             const size_t limit = end == std::string_view::npos ? shown.size() : end;
             const size_t a = std::max(first, start);
             const size_t b = std::min(last, limit);
-            if (a < b) {
+            const bool newlineSelected =
+                end != std::string_view::npos && first <= limit && last > limit;
+            if (a < b || newlineSelected) {
               const float x0 = renderer.measureTextGlyphs(
                   shown.substr(start, a - start)).w;
               const float x1 = renderer.measureTextGlyphs(
                   shown.substr(start, b - start)).w;
               renderer.drawRect(target,
                                 {baseX + x0, baseY + float(line) * lineHeight,
-                                 std::max(0.f, x1 - x0), lineHeight},
+                                 std::max(0.f, x1 - x0) +
+                                     (newlineSelected ? std::max(2.f, lineHeight * .3f)
+                                                      : 0.f),
+                                 lineHeight},
                                 Color(.22f, .44f, .68f, .8f));
             }
             if (end == std::string_view::npos)
@@ -1766,6 +1861,7 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
         else if (caret - scrollX > available - 1)
           scrollX = caret - std::max(0.f, available - 1);
         input->scrollX = scrollX = std::clamp(scrollX, 0.f, maxScroll);
+        cacheTextHits(*input, c, 1);
       }
       if (c.editable && !c.placeholder && c.cursor != c.anchor) {
         float x0 = c.rect.x * scaleX +
@@ -2058,6 +2154,34 @@ void eraseSelection(Input &in) {
     in.cursor = in.anchor = a;
   }
 }
+bool insertText(Input &in, std::string_view text) {
+  const size_t selected = std::max(in.cursor, in.anchor) -
+                          std::min(in.cursor, in.anchor);
+  if (in.text.size() - selected + text.size() > in.maxBytes)
+    return false;
+  eraseSelection(in);
+  in.text.insert(in.cursor, text);
+  in.cursor += text.size();
+  in.anchor = in.cursor;
+  in.composition.clear();
+  return true;
+}
+std::string normalizeInsertedText(std::string_view text, bool multiline) {
+  std::string result;
+  result.reserve(text.size());
+  for (size_t i = 0; i < text.size(); ++i) {
+    if (text[i] == '\r') {
+      if (i + 1 < text.size() && text[i + 1] == '\n')
+        ++i;
+      result.push_back(multiline ? '\n' : ' ');
+    } else if (text[i] == '\n') {
+      result.push_back(multiline ? '\n' : ' ');
+    } else {
+      result.push_back(text[i]);
+    }
+  }
+  return result;
+}
 size_t lineStartAt(std::string_view text, size_t cursor) {
   const size_t newline = cursor ? text.rfind('\n', cursor - 1)
                                 : std::string_view::npos;
@@ -2173,6 +2297,16 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
           setPlacement(c->placement, p);
         }
       }
+      return true;
+    }
+    if (auto *captured = elements_.tryGet(captured_);
+        captured && (captured->component.type == ComponentType::Input ||
+                     captured->component.type == ComponentType::Textbox)) {
+      if (auto *input = editable(captured->component)) {
+        input->cursor = textCursorAt(captured_, ev.motion.x, ev.motion.y);
+        dirty_ |= Visual;
+      }
+      setHover(hitTest(ev.motion.x, ev.motion.y));
       return true;
     }
     if (openCombo_.valid()) {
@@ -2354,6 +2488,12 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
                    : ElementId{},
                window);
       captured_ = hit;
+      if (auto *input = editable(e->component)) {
+        const size_t cursor = textCursorAt(hit, ev.button.x, ev.button.y);
+        input->cursor = cursor;
+        if (!(SDL_GetModState() & SDL_KMOD_SHIFT))
+          input->anchor = cursor;
+      }
       dirty_ |= Visual;
       return true;
     }
@@ -2398,6 +2538,10 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
     auto *e = elements_.tryGet(old);
     if (!e)
       return false;
+    if (auto *input = editable(e->component)) {
+      input->cursor = textCursorAt(old, ev.button.x, ev.button.y);
+      return true;
+    }
     if (hit == old) {
       auto ref = e->component;
       if (ref.type == ComponentType::Button) {
@@ -2413,11 +2557,6 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
           else
             showCombo(id);
         }
-      } else if (ref.type == ComponentType::Input ||
-                 ref.type == ComponentType::Textbox) {
-        auto *in = editable(ref);
-        if (in)
-          in->cursor = in->anchor = in->text.size();
       }
     }
     return true;
@@ -2441,16 +2580,10 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
     auto *in = editable(e->component);
     if (!in || in->readOnly)
       return false;
-    size_t selected =
-        std::max(in->cursor, in->anchor) - std::min(in->cursor, in->anchor);
-    std::string_view text = ev.text.text;
-    if (in->text.size() - selected + text.size() > in->maxBytes)
+    const std::string text = normalizeInsertedText(
+        ev.text.text, e->component.type == ComponentType::Textbox);
+    if (text.empty() || !insertText(*in, text))
       return true;
-    eraseSelection(*in);
-    in->text.insert(in->cursor, text);
-    in->cursor += text.size();
-    in->anchor = in->cursor;
-    in->composition.clear();
     events_.push_back({UIEventType::ValueChanged, e->component, in->actionId});
     dirty_ |= Visual;
     return true;
@@ -2579,7 +2712,31 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
         return false;
       const bool multiline = e->component.type == ComponentType::Textbox;
       bool shift = (ev.key.mod & SDL_KMOD_SHIFT) != 0, changed = false;
-      if (ev.key.key == SDLK_LEFT) {
+      const bool shortcut = (ev.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) &&
+                            !(ev.key.mod & SDL_KMOD_ALT);
+      if (shortcut && ev.key.key == SDLK_A) {
+        in->anchor = 0;
+        in->cursor = in->text.size();
+      } else if (shortcut && (ev.key.key == SDLK_C || ev.key.key == SDLK_X)) {
+        const size_t first = std::min(in->cursor, in->anchor);
+        const size_t last = std::max(in->cursor, in->anchor);
+        if (first < last && SDL_SetClipboardText(
+                                in->text.substr(first, last - first).c_str()) &&
+            ev.key.key == SDLK_X && !in->readOnly) {
+          eraseSelection(*in);
+          changed = true;
+        }
+      } else if (shortcut && ev.key.key == SDLK_V) {
+        if (!in->readOnly) {
+          char *clipboard = SDL_GetClipboardText();
+          if (clipboard) {
+            const std::string pasted = normalizeInsertedText(clipboard, multiline);
+            SDL_free(clipboard);
+            if (!pasted.empty() && insertText(*in, pasted))
+              changed = true;
+          }
+        }
+      } else if (ev.key.key == SDLK_LEFT) {
         in->cursor = previousUtf8(in->text, in->cursor);
         if (!shift)
           in->anchor = in->cursor;

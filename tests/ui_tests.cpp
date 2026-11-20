@@ -868,6 +868,35 @@ static void inputTests() {
   key.key.key = SDLK_BACKSPACE;
   assert(ui.processEvent(key));
   assert(ui.input(input)->text == "ab");
+  assert(ui.setInputText(input, "a\xC3\xA9" "bc"));
+  key.key.mod = SDL_KMOD_CTRL;
+  key.key.key = SDLK_A;
+  assert(ui.processEvent(key));
+  assert(ui.input(input)->anchor == 0 &&
+         ui.input(input)->cursor == ui.input(input)->text.size());
+  char *previousClipboard = SDL_GetClipboardText();
+  const std::string savedClipboard = previousClipboard ? previousClipboard : "";
+  SDL_free(previousClipboard);
+  if (SDL_SetClipboardText("clipboard available")) {
+    key.key.key = SDLK_C;
+    assert(ui.processEvent(key));
+    char *copied = SDL_GetClipboardText();
+    assert(copied && std::string(copied) == "a\xC3\xA9" "bc");
+    SDL_free(copied);
+    key.key.key = SDLK_X;
+    assert(ui.processEvent(key));
+    assert(ui.input(input)->text.empty());
+    key.key.key = SDLK_V;
+    assert(ui.processEvent(key));
+    assert(ui.input(input)->text == "a\xC3\xA9" "bc");
+    assert(SDL_SetClipboardText("one\ntwo"));
+    key.key.key = SDLK_A;
+    assert(ui.processEvent(key));
+    key.key.key = SDLK_V;
+    assert(ui.processEvent(key));
+    assert(ui.input(input)->text == "one two");
+    assert(SDL_SetClipboardText(savedClipboard.c_str()));
+  }
   assert(ui.remove(field.value));
   assert(!ui.input(input));
 }
@@ -927,6 +956,29 @@ static void textboxTests() {
   assert(ui.processEvent(key));
   assert(ui.textbox(box)->text == "one\nthird");
   key.key.mod = SDL_KMOD_CTRL;
+  key.key.key = SDLK_A;
+  assert(ui.processEvent(key));
+  assert(ui.textbox(box)->anchor == 0 &&
+         ui.textbox(box)->cursor == ui.textbox(box)->text.size());
+  char *previousClipboard = SDL_GetClipboardText();
+  const std::string savedClipboard = previousClipboard ? previousClipboard : "";
+  SDL_free(previousClipboard);
+  if (SDL_SetClipboardText("clipboard available")) {
+    key.key.key = SDLK_C;
+    assert(ui.processEvent(key));
+    char *copied = SDL_GetClipboardText();
+    assert(copied && std::string(copied) == "one\nthird");
+    SDL_free(copied);
+    key.key.key = SDLK_X;
+    assert(ui.processEvent(key));
+    assert(ui.textbox(box)->text.empty());
+    assert(SDL_SetClipboardText("alpha\r\nbeta"));
+    key.key.key = SDLK_V;
+    assert(ui.processEvent(key));
+    assert(ui.textbox(box)->text == "alpha\nbeta");
+    assert(SDL_SetClipboardText(savedClipboard.c_str()));
+  }
+  key.key.mod = SDL_KMOD_CTRL;
   key.key.key = SDLK_RETURN;
   assert(ui.processEvent(key));
   bool submitted = false, changed = false;
@@ -938,6 +990,78 @@ static void textboxTests() {
   assert(submitted && changed);
   assert(ui.remove(placed.value));
   assert(!ui.textbox(box));
+}
+static void pointerTextSelectionTest() {
+  GraphicsContext gpu;
+  const auto root = std::filesystem::path(DUSKUI_TEST_ASSET_ROOT);
+  if (!gpu.init(256, 180, root / "external/duskgpu/shaders"))
+    return;
+  UIContext ui;
+  ui.setViewport(256, 180);
+  auto resources = loadUIJson(ui, root / "assets/ui/demo.json",
+                              {.renderer = &gpu.renderer(),
+                               .spriteDirectory = DUSKUI_TEST_SPRITE_ROOT});
+  assert(resources);
+  auto parent = ui.rootContainer(ui.createView("pointer selection"));
+  auto input = ui.createInput();
+  assert(ui.setInputFont(input, resources.document.glyphFont));
+  assert(ui.setInputText(input, "abcd"));
+  assert(ui.addInput(parent, input, Layer::Inner, {10, 10, 150, 40}));
+  auto box = ui.createTextbox();
+  assert(ui.setTextboxFont(box, resources.document.glyphFont));
+  assert(ui.setTextboxText(box, "hello\nworld"));
+  assert(ui.addTextbox(parent, box, Layer::Inner, {10, 70, 200, 80}));
+  auto frame = gpu.renderer().begin();
+  assert(frame);
+  auto &target = frame->getSwapchainTarget();
+  target.clear().color(Color(0, 0, 0, 1)).beginPass();
+  ui.buildRenderCommands();
+  ui.submitRenderCommands(gpu.renderer(), *frame, target,
+                          gpu.renderer().textures());
+  target.endPass();
+  assert(gpu.renderer().render(*frame));
+  SDL_Keymod previousMods = SDL_GetModState();
+  SDL_SetModState(SDL_KMOD_NONE);
+  SDL_Event down{};
+  down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+  down.button.button = SDL_BUTTON_LEFT;
+  down.button.x = 15 + gpu.renderer().measureTextGlyphs("ab").w;
+  down.button.y = 25;
+  assert(ui.processEvent(down));
+  assert(ui.input(input)->cursor == 2 && ui.input(input)->anchor == 2);
+  SDL_Event motion{};
+  motion.type = SDL_EVENT_MOUSE_MOTION;
+  motion.motion.x = 15 + gpu.renderer().measureTextGlyphs("abcd").w;
+  motion.motion.y = 25;
+  assert(ui.processEvent(motion));
+  assert(ui.input(input)->cursor == 4 && ui.input(input)->anchor == 2);
+  SDL_Event up{};
+  up.type = SDL_EVENT_MOUSE_BUTTON_UP;
+  up.button.button = SDL_BUTTON_LEFT;
+  up.button.x = motion.motion.x;
+  up.button.y = motion.motion.y;
+  assert(ui.processEvent(up));
+  SDL_SetModState(SDL_KMOD_SHIFT);
+  down.button.x = 15 + gpu.renderer().measureTextGlyphs("a").w;
+  assert(ui.processEvent(down));
+  up.button.x = down.button.x;
+  assert(ui.processEvent(up));
+  assert(ui.input(input)->cursor == 1 && ui.input(input)->anchor == 2);
+  SDL_SetModState(SDL_KMOD_NONE);
+  const float lineHeight = gpu.renderer().measureTextGlyphs("M").h;
+  down.button.x = 15 + gpu.renderer().measureTextGlyphs("he").w;
+  down.button.y = 75 + lineHeight * .5f;
+  assert(ui.processEvent(down));
+  assert(ui.textbox(box)->cursor == 2 && ui.textbox(box)->anchor == 2);
+  motion.motion.x = 15 + gpu.renderer().measureTextGlyphs("wor").w;
+  motion.motion.y = 75 + lineHeight * 1.5f;
+  assert(ui.processEvent(motion));
+  assert(ui.textbox(box)->cursor == 9 && ui.textbox(box)->anchor == 2);
+  up.button.x = motion.motion.x;
+  up.button.y = motion.motion.y;
+  assert(ui.processEvent(up));
+  SDL_SetModState(previousMods);
+  gpu.destroy();
 }
 static void comboIndicatorTests() {
   UIContext ui;
@@ -1261,6 +1385,7 @@ int main() {
   dragTests();
   inputTests();
   textboxTests();
+  pointerTextSelectionTest();
   comboIndicatorTests();
   comboPopupTests();
   disabledButtonTests();
