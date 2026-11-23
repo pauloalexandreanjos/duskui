@@ -21,6 +21,7 @@ struct ViewTag {};
 struct ContainerTag {};
 struct ElementTag {};
 struct ButtonTag {};
+struct CheckboxTag {};
 struct LabelTag {};
 struct InputTag {};
 struct TextboxTag {};
@@ -32,6 +33,7 @@ using ViewId = Handle<ViewTag>;
 using ContainerId = Handle<ContainerTag>;
 using ElementId = Handle<ElementTag>;
 using ButtonId = Handle<ButtonTag>;
+using CheckboxId = Handle<CheckboxTag>;
 using LabelId = Handle<LabelTag>;
 using InputId = Handle<InputTag>;
 using TextboxId = Handle<TextboxTag>;
@@ -115,6 +117,7 @@ enum class LayoutMode : uint8_t { Absolute };
 enum class ComponentType : uint8_t {
   Container,
   Button,
+  Checkbox,
   Combo,
   Label,
   Input,
@@ -195,6 +198,8 @@ struct Style {
   NineSlice nineSlice{};
   Color comboIndicatorColor = Color::white();
   ResourceId comboIndicatorResource{};
+  Color checkboxMarkColor = Color::white();
+  ResourceId checkboxMarkResource{};
   ResourceId hoverResource{}, pressedResource{}, focusedResource{}, disabledResource{};
   Color normal = Color(0.20f, 0.20f, 0.25f, 1),
         hover = Color(0.29f, 0.29f, 0.35f, 1),
@@ -219,11 +224,18 @@ struct Button {
   uint32_t actionId = 0;
   FontId font = INVALID_FONT;
   StyleId style{};
+  ResourceId icon{};
   ElementId placement{};
   TextId rasterizedText = INVALID_TEXT;
   FontId rasterizedFont = INVALID_FONT;
   Color rasterizedColor = Color::white();
   bool hovered = false, pressed = false, enabled = true;
+};
+struct Checkbox {
+  uint32_t actionId = 0;
+  StyleId style{};
+  ElementId placement{};
+  bool checked = false, enabled = true;
 };
 struct Label {
   std::string text;
@@ -314,6 +326,7 @@ public:
   bool destroyView(ViewId id);
   ContainerId createContainer(float width = 0, float height = 0);
   ButtonId createButton(std::string text, uint32_t actionId = 0);
+  CheckboxId createCheckbox(bool checked = false, uint32_t actionId = 0);
   LabelId createLabel(std::string text);
   InputId createInput(std::string placeholder = {}, uint32_t actionId = 0);
   TextboxId createTextbox(std::string placeholder = {}, uint32_t actionId = 0);
@@ -340,6 +353,10 @@ public:
   Result<ElementId> addButton(ContainerId parent, ButtonId child, Layer l,
                               Placement p) {
     return add(parent, componentRef(ComponentType::Button, child), l, p);
+  }
+  Result<ElementId> addCheckbox(ContainerId parent, CheckboxId child, Layer l,
+                                Placement p) {
+    return add(parent, componentRef(ComponentType::Checkbox, child), l, p);
   }
   Result<ElementId> addLabel(ContainerId parent, LabelId child, Layer l,
                              Placement p) {
@@ -381,6 +398,10 @@ public:
   bool setButtonEnabled(ButtonId, bool);
   bool setButtonStyle(ButtonId, StyleId);
   bool setButtonFont(ButtonId, FontId);
+  bool setButtonIcon(ButtonId, ResourceId);
+  bool setCheckboxChecked(CheckboxId, bool);
+  bool setCheckboxEnabled(CheckboxId, bool);
+  bool setCheckboxStyle(CheckboxId, StyleId);
   bool setContainerStyle(ContainerId, StyleId);
   bool setScrollbarStyles(ContainerId, StyleId track, StyleId thumb);
   bool setLabelStyle(LabelId, StyleId);
@@ -413,6 +434,7 @@ public:
     return containers_.tryGet(id);
   }
   const Button *button(ButtonId id) const { return buttons_.tryGet(id); }
+  const Checkbox *checkbox(CheckboxId id) const { return checkboxes_.tryGet(id); }
   const Label *label(LabelId id) const { return labels_.tryGet(id); }
   const Style *style(StyleId id) const { return styles_.tryGet(id); }
   const Image *image(ImageId id) const { return images_.tryGet(id); }
@@ -463,6 +485,7 @@ private:
   ComponentPool<Container, ContainerTag> containers_;
   ComponentPool<Element, ElementTag> elements_;
   ComponentPool<Button, ButtonTag> buttons_;
+  ComponentPool<Checkbox, CheckboxTag> checkboxes_;
   ComponentPool<Label, LabelTag> labels_;
   ComponentPool<Input, InputTag> inputs_;
   ComponentPool<Textbox, TextboxTag> textboxes_;

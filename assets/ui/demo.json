@@ -22,6 +22,10 @@
     }
   },
   "styles": {
+    "checkbox": {
+      "basic": {"type": "solid", "color": [0.18, 0.23, 0.32, 1], "markColor": [0.9, 0.95, 1, 1]},
+      "sprite": {"type": "sprite", "sprite": "skin", "markSprite": "gameplay"}
+    },
     "button": {
       "button": {
         "color": [0.17999999999999999, 0.23000000000000001, 0.32000000000000001, 1],

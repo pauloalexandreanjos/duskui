@@ -233,7 +233,7 @@ struct Builder {
       return;
     const auto &groups = asObject(*value, "styles");
     checkKeys(groups,
-              {"button", "window", "container", "label", "input", "combo",
+              {"button", "checkbox", "window", "container", "label", "input", "combo",
                "image", "scrollbar"},
               "styles");
     for (const auto &[category, definitions] : groups) {
@@ -246,14 +246,18 @@ struct Builder {
         const auto &object = asObject(entry, where);
         checkKeys(object,
                   {"type", "color", "sprite", "slice", "dest", "font",
-                   "textColor", "states", "indicatorColor", "indicatorSprite"},
+                   "textColor", "states", "indicatorColor", "indicatorSprite",
+                   "markColor", "markSprite"},
                   where);
         Style result;
+        if (category != "checkbox" &&
+            (member(object, "markColor") || member(object, "markSprite")))
+          fail(where, "mark fields require a checkbox style");
         if (category != "combo" &&
             (member(object, "indicatorColor") || member(object, "indicatorSprite")))
           fail(where, "indicator fields require a combo style");
         if (category == "image" || category == "window" ||
-            category == "container" || category == "scrollbar") {
+            category == "container" || category == "scrollbar" || category == "checkbox") {
           if (member(object, "font") || member(object, "textColor"))
             fail(where, "font and textColor require a text component");
         }
@@ -320,6 +324,19 @@ struct Builder {
           result.comboIndicatorColor =
               color(*indicatorColor, where + ".indicatorColor");
         }
+        if (auto *markColor = member(object, "markColor")) {
+          if (type != "solid") fail(where, "markColor requires a solid checkbox style");
+          result.checkboxMarkColor = color(*markColor, where + ".markColor");
+        }
+        if (auto *markSprite = member(object, "markSprite")) {
+          if (type != "sprite" && type != "nine_slice")
+            fail(where, "markSprite requires a sprite or nine_slice checkbox style");
+          auto name = asString(*markSprite, where + ".markSprite");
+          auto sprite = document.resources.find(name);
+          if (sprite == document.resources.end())
+            fail(where + ".markSprite", "unknown sprite '" + name + "'");
+          result.checkboxMarkResource = sprite->second;
+        }
         if (auto *indicatorSprite = member(object, "indicatorSprite")) {
           if (type != "sprite" && type != "nine_slice")
             fail(where, "indicatorSprite requires a sprite or nine_slice combo style");
@@ -333,7 +350,7 @@ struct Builder {
         if (auto *states = member(object, "states")) {
           const auto &values = asObject(*states, where + ".states");
           if (type == "solid" && (category == "button" || category == "input" ||
-                                   category == "combo")) {
+                                   category == "combo" || category == "checkbox")) {
             checkKeys(values,
                       {"normal", "hover", "pressed", "focused", "disabled"},
                       where + ".states");

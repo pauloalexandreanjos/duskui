@@ -8,6 +8,7 @@ struct DemoViews {
   std::unordered_map<std::string, ContainerId> containers;
   std::unordered_map<std::string, ElementId> elements;
   std::unordered_map<std::string, ButtonId> buttons;
+  std::unordered_map<std::string, CheckboxId> checkboxes;
   std::unordered_map<std::string, LabelId> labels;
   std::unordered_map<std::string, InputId> inputs;
   std::unordered_map<std::string, TextboxId> textboxes;

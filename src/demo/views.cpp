@@ -73,6 +73,15 @@ struct Builder {
     result.labels.emplace(name, id);
     result.elements.emplace(name, attached.value);
   }
+  void checkbox(ContainerId parent, std::string_view name, uint32_t action,
+                Placement p, Layer layer, std::string_view styleName) {
+    auto id = ui.createCheckbox(false, action);
+    check(ui.setCheckboxStyle(id, style("checkbox", styleName)), name);
+    auto attached = ui.addCheckbox(parent, id, layer, p);
+    check(bool(attached), name);
+    result.checkboxes.emplace(name, id);
+    result.elements.emplace(name, attached.value);
+  }
   void input(ContainerId parent, std::string_view name, std::string placeholder,
              uint32_t action, Placement p, Layer layer,
              std::string_view styleName, std::string_view fontName,
@@ -507,12 +516,27 @@ DemoViews buildViews(UIContext &ui, const JsonDocument &resources,
             Placement{80, 215, 210, 42, Alignment::Start, Alignment::Start,
                       true, true},
             Layer::Inner, "control", "");
+    b.checkbox(menuRoot, "main_checkbox", 45,
+               Placement{350, 220, 32, 32, Alignment::Start, Alignment::Start,
+                         true, true},
+               Layer::Inner, "basic");
+    b.label(menuRoot, "checkbox_status", "Checkbox: unchecked",
+            Placement{395, 220, 280, 32, Alignment::Start, Alignment::Start,
+                      true, true},
+            Layer::Inner, "label", "");
   }
   if (scenario == 4) {
     b.button(menuRoot, "main_submit", "Submit", 41,
              Placement{80, 285, 130, 42, Alignment::Start, Alignment::Start,
                        true, true},
              Layer::Inner, "button", "", true);
+    b.button(menuRoot, "icon_button", "", 46,
+             Placement{240, 280, 52, 52, Alignment::Start, Alignment::Start,
+                       true, true},
+             Layer::Inner, "button", "", true);
+    b.label(menuRoot, "icon_button_hint", "Icon button",
+            Placement{305, 285, 200, 42, Alignment::Start, Alignment::Start,
+                      true, true}, Layer::Inner, "label", "");
     b.label(menuRoot, "textbox_heading", "Textbox - Enter adds a line; Ctrl+Enter submits",
             Placement{80, 350, 700, 32, Alignment::Start, Alignment::Start,
                       true, true},

@@ -67,6 +67,12 @@ static void jsonLoadingTests() {
     "color":[0,0,0,1],"indicatorSprite":"icon"}}}})"));
   assert(!load(R"({"styles":{"combo":{"bad":{"type":"solid",
     "color":[0,0,0,1],"indicatorColor":[2,1,1,1]}}}})"));
+  assert(load(R"({"styles":{"checkbox":{"basic":{"type":"solid",
+    "color":[0,0,0,1],"markColor":[1,0,0,1],"states":{"hover":[1,1,1,1]}}}}})"));
+  assert(!load(R"({"styles":{"button":{"bad":{"type":"solid",
+    "color":[0,0,0,1],"markColor":[1,1,1,1]}}}})"));
+  assert(!load(R"({"styles":{"checkbox":{"bad":{"type":"solid",
+    "color":[0,0,0,1],"markSprite":"missing"}}}})"));
   fs::remove(path);
   UIContext missing;
   assert(!loadUIJson(missing, path));
@@ -97,6 +103,9 @@ static void demoJsonLoadingTest() {
                              {.renderer = &gpu.renderer(),
                               .spriteDirectory = DUSKUI_TEST_SPRITE_ROOT});
     assert(loaded && loaded.document.resources.size() == 2);
+    const auto *checkboxStyle = ui.style(loaded.document.styles.at("checkbox").at("sprite"));
+    assert(checkboxStyle && checkboxStyle->checkboxMarkResource ==
+                                loaded.document.resources.at("gameplay"));
     UIContext secondContext;
     auto second = loadUIJson(secondContext, root / "assets/ui/demo.json",
                              {.renderer = &gpu.renderer(),
@@ -201,9 +210,44 @@ static void demoJsonLoadingTest() {
                                                        : "main_input"));
       ui.update();
       if (scenario == 4) {
+        auto &textures = gpu.renderer().textures();
+        textures.load("test-input-demo-icon", (root / "assets/icon.webp").string());
+        auto iconTexture = textures.findId("test-input-demo-icon");
+        assert(iconTexture && textures.execute());
+        const auto &texture = textures.access(*iconTexture);
+        auto icon = ui.createResource(*iconTexture,
+                                      {0, 0, float(texture.getWidth()),
+                                       float(texture.getHeight())});
+        auto iconButton = mounted.buttons.at("icon_button");
+        assert(ui.setButtonIcon(iconButton, icon));
         auto textbox = mounted.textboxes.at("main_textbox");
         assert(ui.textbox(textbox)->font == loaded.document.glyphFont);
+        auto checkbox = mounted.checkboxes.at("main_checkbox");
+        assert(ui.checkbox(checkbox) && !ui.checkbox(checkbox)->checked);
+        assert(ui.checkbox(checkbox)->style == loaded.document.styles.at("checkbox").at("basic"));
+        SDL_Event down{};
+        down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+        down.button.button = SDL_BUTTON_LEFT;
+        down.button.x = 360;
+        down.button.y = 230;
+        SDL_Event up = down;
+        up.type = SDL_EVENT_MOUSE_BUTTON_UP;
+        ui.drainEvents();
+        ui.processEvent(down);
+        ui.processEvent(up);
+        assert(ui.checkbox(checkbox)->checked);
+        bool checkboxChanged = false;
+        for (const auto &event : ui.drainEvents())
+          checkboxChanged |= event.type == UIEventType::ValueChanged &&
+                             event.actionId == 45 &&
+                             event.source == componentRef(ComponentType::Checkbox, checkbox);
+        assert(checkboxChanged);
         ui.buildRenderCommands();
+        bool iconRendered = false;
+        for (const auto &command : ui.commands())
+          iconRendered |= command.type == CommandType::DrawSprite &&
+                          command.resource == icon && command.rect.w > 0;
+        assert(iconRendered);
         bool multiline = false;
         for (const auto &command : ui.commands())
           multiline |= command.type == CommandType::DrawText &&
@@ -1222,6 +1266,60 @@ static void comboPopupTests() {
   click(205, 380);
   assert(ui.combo(edgeCombo)->selected == 1);
 }
+static void buttonIconTests() {
+  UIContext ui;
+  auto view = ui.createView("icon button");
+  auto root = ui.rootContainer(view);
+  auto button = ui.createButton("Caption", 91);
+  Style style;
+  style.backgroundType = BackgroundType::SolidColor;
+  style.normal = Color(.2f, .3f, .4f, 1);
+  assert(ui.setButtonStyle(button, ui.createStyle(style)));
+  auto icon = ui.createResource(1, {0, 0, 100, 50});
+  assert(!ui.setButtonIcon({}, icon));
+  assert(!ui.setButtonIcon(button, ResourceId{12345, 1}));
+  assert(ui.setButtonIcon(button, icon));
+  assert(ui.addButton(root, button, Layer::Inner, {10, 20, 108, 68}));
+  assert(ui.changeView(view));
+  ui.buildRenderCommands();
+  bool background = false, image = false, caption = false;
+  for (const auto &command : ui.commands()) {
+    background |= command.type == CommandType::DrawRect &&
+                  near(command.rect.x, 10) && near(command.rect.w, 108);
+    image |= command.type == CommandType::DrawSprite && command.resource == icon &&
+             near(command.rect.x, 14) && near(command.rect.y, 29) &&
+             near(command.rect.w, 100) && near(command.rect.h, 50);
+    caption |= (command.type == CommandType::DrawText ||
+                command.type == CommandType::DrawRasterText) && command.text == "Caption";
+  }
+  assert(background && image && !caption);
+  SDL_Event down{};
+  down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+  down.button.button = SDL_BUTTON_LEFT;
+  down.button.x = 30;
+  down.button.y = 30;
+  SDL_Event up = down;
+  up.type = SDL_EVENT_MOUSE_BUTTON_UP;
+  ui.processEvent(down);
+  ui.processEvent(up);
+  bool clicked = false;
+  for (const auto &event : ui.drainEvents())
+    clicked |= event.type == UIEventType::Click && event.actionId == 91;
+  assert(clicked);
+  assert(ui.setButtonEnabled(button, false));
+  ui.buildRenderCommands();
+  bool disabledIcon = false;
+  for (const auto &command : ui.commands())
+    disabledIcon |= command.type == CommandType::DrawSprite &&
+                    command.resource == icon && command.grayscale;
+  assert(disabledIcon);
+  assert(ui.setButtonIcon(button, {}));
+  ui.buildRenderCommands();
+  caption = false;
+  for (const auto &command : ui.commands())
+    caption |= command.type == CommandType::DrawText && command.text == "Caption";
+  assert(caption);
+}
 static void disabledButtonTests() {
   UIContext ui;
   auto root = ui.rootContainer(ui.createView("disabled"));
@@ -1369,7 +1467,92 @@ static void imageElementTests() {
   assert(ui.remove(placed.value));
   assert(!ui.image(image));
 }
+static void checkboxTests() {
+  UIContext ui;
+  auto view = ui.createView("checkbox");
+  auto root = ui.rootContainer(view);
+  ui.setViewport(200, 200);
+  auto checkbox = ui.createCheckbox(false, 42);
+  auto placed = ui.addCheckbox(root, checkbox, Layer::Inner, {10, 10, 40, 40});
+  assert(placed && ui.changeView(view));
+  Style style;
+  style.backgroundType = BackgroundType::SolidColor;
+  style.checkboxMarkColor = Color(1, 0, 0, 1);
+  assert(ui.setCheckboxStyle(checkbox, ui.createStyle(style)));
+  ui.buildRenderCommands();
+  auto markCount = [&] {
+    size_t count = 0;
+    for (const auto &command : ui.commands())
+      if (command.type == CommandType::DrawRect && near(command.rect.x, 20) &&
+          near(command.rect.y, 20) && near(command.rect.w, 20) &&
+          near(command.color.red(), 1)) ++count;
+    return count;
+  };
+  assert(markCount() == 0);
+  SDL_Event down{};
+  down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+  down.button.button = SDL_BUTTON_LEFT;
+  down.button.x = down.button.y = 20;
+  SDL_Event up = down;
+  up.type = SDL_EVENT_MOUSE_BUTTON_UP;
+  ui.processEvent(down);
+  auto outside = up;
+  outside.button.x = 100;
+  ui.processEvent(outside);
+  assert(!ui.checkbox(checkbox)->checked);
+  ui.drainEvents();
+  ui.processEvent(down);
+  ui.processEvent(up);
+  assert(ui.checkbox(checkbox)->checked);
+  auto events = ui.drainEvents();
+  assert(std::count_if(events.begin(), events.end(), [](const auto &event) {
+    return event.type == UIEventType::ValueChanged && event.actionId == 42 &&
+           event.source.type == ComponentType::Checkbox;
+  }) == 1);
+  ui.buildRenderCommands();
+  assert(markCount() == 1);
+  SDL_Event key{};
+  key.type = SDL_EVENT_KEY_DOWN;
+  key.key.key = SDLK_SPACE;
+  ui.processEvent(key);
+  assert(!ui.checkbox(checkbox)->checked);
+  ui.drainEvents();
+  assert(ui.setCheckboxChecked(checkbox, true));
+  assert(ui.drainEvents().empty());
+  auto mark = ui.createResource(2, {});
+  style.backgroundType = BackgroundType::Texture;
+  style.resource = ui.createResource(1, {});
+  style.checkboxMarkResource = mark;
+  assert(ui.setCheckboxStyle(checkbox, ui.createStyle(style)));
+  ui.buildRenderCommands();
+  bool found = false;
+  for (const auto &command : ui.commands())
+    found |= command.type == CommandType::DrawSprite && command.resource == mark &&
+             near(command.rect.w, 20);
+  assert(found);
+  style.backgroundType = BackgroundType::NineSlice;
+  style.nineSlice.resource = style.resource;
+  assert(ui.setCheckboxStyle(checkbox, ui.createStyle(style)));
+  ui.buildRenderCommands();
+  bool background = false;
+  found = false;
+  for (const auto &command : ui.commands()) {
+    background |= command.type == CommandType::DrawNineSlice &&
+                  command.nineSlice.resource == style.resource;
+    found |= command.type == CommandType::DrawSprite && command.resource == mark;
+  }
+  assert(background && found);
+  assert(ui.setCheckboxEnabled(checkbox, false));
+  ui.drainEvents();
+  ui.processEvent(down);
+  ui.processEvent(up);
+  ui.processEvent(key);
+  assert(ui.checkbox(checkbox)->checked && ui.drainEvents().empty());
+  assert(ui.remove(placed.value));
+  assert(!ui.checkbox(checkbox) && !ui.setCheckboxChecked(checkbox, false));
+}
 int main() {
+  checkboxTests();
   jsonLoadingTests();
   poolTests();
   hierarchyAndLayout();
@@ -1388,6 +1571,7 @@ int main() {
   pointerTextSelectionTest();
   comboIndicatorTests();
   comboPopupTests();
+  buttonIconTests();
   disabledButtonTests();
   imageElementTests();
   demoJsonLoadingTest();

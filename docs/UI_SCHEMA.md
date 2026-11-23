@@ -45,7 +45,7 @@ A sprite `definition` path is relative to the UI JSON file, or to `JsonLoadOptio
 
 ## Component style groups
 
-`styles` contains the groups `button`, `window`, `container`, `label`, `input`, `combo`, `image`, and `scrollbar`. Each group maps arbitrary style names to definitions. Group names and style names are separate: a `button` style named `primary` is accessed as `document.styles.at("button").at("primary")`.
+`styles` contains the groups `button`, `checkbox`, `window`, `container`, `label`, `input`, `combo`, `image`, and `scrollbar`. Each group maps arbitrary style names to definitions. Group names and style names are separate: a `button` style named `primary` is accessed as `document.styles.at("button").at("primary")`.
 
 Textboxes reuse styles from the `input` group; no `textbox` style group is needed.
 
@@ -63,10 +63,14 @@ Every style uses the same paint fields:
 | `states` | object | Optional color overrides for a solid control, or named sprite variants for a sprite or nine-slice `button`. |
 | `indicatorColor` | RGBA array | Optional color of the two-line down arrow on a solid `combo`; defaults to white. |
 | `indicatorSprite` | string | Optional named sprite drawn at the right of a `sprite` or `nine_slice` `combo`. |
+| `markColor` | RGBA array | Optional checked mark color for a solid `checkbox`; defaults to white. |
+| `markSprite` | string | Optional named checked mark sprite for a `sprite` or `nine_slice` `checkbox`. |
 
 `none` has no painted background. `solid` uses `color`. `sprite` draws the named sprite over the component rectangle. `nine_slice` cuts the sprite into a 3 × 3 grid; it also requires `sprite` to identify the source image. The `slice` and `dest` arrays are ordered **left, right, top, bottom**. `slice` uses source sprite pixels; `dest` uses logical destination units. Each destination border with value `0` uses the corresponding source border width. Borders shrink proportionally if the destination is too small. Image styles are optional: an image without a style draws the resource supplied to `createImage`; an image with a `none` style draws nothing.
 
-For a solid `button`, `input`, or `combo`, `states` may contain `normal`, `hover`, `pressed`, `focused`, and `disabled` as RGBA arrays. Missing states use the base `color`. For a sprite or nine-slice `button`, `states` may contain `hover`, `pressed`, `focused`, and `disabled` as sprite names; missing states use the base `sprite`. Other sprite and nine-slice styles use the same background image in every state. Disabled button sprites are rendered in grayscale.
+For a solid `button`, `checkbox`, `input`, or `combo`, `states` may contain `normal`, `hover`, `pressed`, `focused`, and `disabled` as RGBA arrays. Missing states use the base `color`. For a sprite or nine-slice `button`, `states` may contain `hover`, `pressed`, `focused`, and `disabled` as sprite names; missing states use the base `sprite`. Other sprite and nine-slice styles use the same background image in every state.
+
+A checked solid checkbox draws a centered box with half the width and height of its background, using `markColor`. A checked sprite or nine-slice checkbox draws `markSprite` in the same area when provided. Set `Style::checkboxMarkColor` or `Style::checkboxMarkResource` in C++.
 
 Solid combo styles draw a small down arrow on the right, including when `indicatorColor` is omitted. Sprite and nine-slice combo styles draw an indicator only when `indicatorSprite` names a sprite from the top-level `sprites` object. The indicator occupies a square of at most 12 logical units, centered vertically with a 4-unit right inset. Selected text is clipped before this area. `indicatorColor` is valid only for a solid combo; `indicatorSprite` is valid only for a sprite or nine-slice combo. Code-defined styles can set `Style::comboIndicatorColor` and `Style::comboIndicatorResource`.
 

@@ -1,0 +1,231 @@
+{
+  "texture": {
+    "name": "duskui-components",
+    "file": "vtt-components.png"
+  },
+  "frames": {
+    "btn-default": {
+      "x": 0,
+      "y": 0,
+      "width": 48,
+      "height": 24
+    },
+    "btn-default-hover": {
+      "x": 48,
+      "y": 0,
+      "width": 48,
+      "height": 24
+    },
+    "btn-default-clicked": {
+      "x": 96,
+      "y": 0,
+      "width": 48,
+      "height": 24
+    },
+    "btn-alt": {
+      "x": 0,
+      "y": 24,
+      "width": 48,
+      "height": 24
+    },
+    "btn-alt-hover": {
+      "x": 48,
+      "y": 24,
+      "width": 48,
+      "height": 24
+    },
+    "btn-alt-clicked": {
+      "x": 96,
+      "y": 24,
+      "width": 48,
+      "height": 24
+    },
+    "input": {
+      "x": 0,
+      "y": 48,
+      "width": 48,
+      "height": 24
+    },
+    "btn-simple": {
+      "x": 0,
+      "y": 72,
+      "width": 24,
+      "height": 24
+    },
+    "btn-simple-hover": {
+      "x": 24,
+      "y": 72,
+      "width": 24,
+      "height": 24
+    },
+    "btn-simple-clicked": {
+      "x": 48,
+      "y": 72,
+      "width": 24,
+      "height": 24
+    },
+    "combo-arrow": {
+      "x": 0,
+      "y": 96,
+      "width": 24,
+      "height": 24
+    },
+    "close": {
+      "x": 24,
+      "y": 96,
+      "width": 24,
+      "height": 24
+    },
+    "new": {
+      "x": 48,
+      "y": 96,
+      "width": 24,
+      "height": 24
+    },
+    "plus": {
+      "x": 72,
+      "y": 96,
+      "width": 24,
+      "height": 24
+    },
+    "minus": {
+      "x": 96,
+      "y": 96,
+      "width": 24,
+      "height": 24
+    },
+    "checkbox": {
+      "x": 120,
+      "y": 96,
+      "width": 24,
+      "height": 24
+    },
+    "check-mark": {
+      "x": 144,
+      "y": 96,
+      "width": 24,
+      "height": 24
+    }
+  },
+  "states": {
+    "btn-default": {
+      "frames": [
+        "btn-default"
+      ],
+      "frame_duration_ms": 1000,
+      "loop": true
+    },
+    "btn-default-hover": {
+      "frames": [
+        "btn-default-hover"
+      ],
+      "frame_duration_ms": 1000,
+      "loop": true
+    },
+    "btn-default-clicked": {
+      "frames": [
+        "btn-default-clicked"
+      ],
+      "frame_duration_ms": 1000,
+      "loop": true
+    },
+    "btn-alt": {
+      "frames": [
+        "btn-alt"
+      ],
+      "frame_duration_ms": 1000,
+      "loop": true
+    },
+    "btn-alt-hover": {
+      "frames": [
+        "btn-alt-hover"
+      ],
+      "frame_duration_ms": 1000,
+      "loop": true
+    },
+    "btn-alt-clicked": {
+      "frames": [
+        "btn-alt-clicked"
+      ],
+      "frame_duration_ms": 1000,
+      "loop": true
+    },
+    "input": {
+      "frames": [
+        "input"
+      ],
+      "frame_duration_ms": 1000,
+      "loop": true
+    },
+    "btn-simple": {
+      "frames": [
+        "btn-simple"
+      ],
+      "frame_duration_ms": 1000,
+      "loop": true
+    },
+    "btn-simple-hover": {
+      "frames": [
+        "btn-simple-hover"
+      ],
+      "frame_duration_ms": 1000,
+      "loop": true
+    },
+    "btn-simple-clicked": {
+      "frames": [
+        "btn-simple-clicked"
+      ],
+      "frame_duration_ms": 1000,
+      "loop": true
+    },
+    "combo-arrow": {
+      "frames": [
+        "combo-arrow"
+      ],
+      "frame_duration_ms": 1000,
+      "loop": true
+    },
+    "close": {
+      "frames": [
+        "close"
+      ],
+      "frame_duration_ms": 1000,
+      "loop": true
+    },
+    "new": {
+      "frames": [
+        "new"
+      ],
+      "frame_duration_ms": 1000,
+      "loop": true
+    },
+    "plus": {
+      "frames": [
+        "plus"
+      ],
+      "frame_duration_ms": 1000,
+      "loop": true
+    },
+    "minus": {
+      "frames": [
+        "minus"
+      ],
+      "frame_duration_ms": 1000,
+      "loop": true
+    },
+    "checkbox": {
+      "frames": [
+        "checkbox"
+      ],
+      "frame_duration_ms": 1000,
+      "loop": true
+    },
+    "check-mark": {
+      "frames": [
+        "check-mark"
+      ],
+      "frame_duration_ms": 1000,
+      "loop": true
+    }
+  }
+}

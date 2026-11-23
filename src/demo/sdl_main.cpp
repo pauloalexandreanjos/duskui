@@ -52,6 +52,22 @@ struct App {
       SDL_Log("Failed to mount UI: %s", error.what());
       return false;
     }
+    if (DUSKUI_SCENARIO == 4) {
+      auto &textures = renderer.textures();
+      textures.load("duskui-input-demo-icon",
+                    std::string(DUSKUI_ASSET_ROOT) + "/assets/icon.webp");
+      auto textureId = textures.findId("duskui-input-demo-icon");
+      if (!textureId || !textures.execute()) {
+        SDL_Log("Failed to load input demo icon");
+        return false;
+      }
+      const auto &texture = textures.access(*textureId);
+      auto icon = ui.createResource(*textureId,
+                                    {0, 0, float(texture.getWidth()),
+                                     float(texture.getHeight())});
+      if (!ui.setButtonIcon(views.buttons.at("icon_button"), icon))
+        return false;
+    }
     for (const auto &[name, id] : views.elements)
       if (name.starts_with("scroll_image_") && ui.element(id))
         scrollImages.emplace_back(id, ui.element(id)->placement);
@@ -117,6 +133,14 @@ struct App {
           break;
         }
       } else if (event.type == UIEventType::ValueChanged) {
+        if (event.actionId == 45 && event.source.type == ComponentType::Checkbox) {
+          auto *checkbox = ui.checkbox({event.source.index, event.source.generation});
+          auto label = views.labels.find("checkbox_status");
+          if (checkbox && label != views.labels.end())
+            ui.setLabelText(label->second, checkbox->checked
+                                              ? "Checkbox: checked"
+                                              : "Checkbox: unchecked");
+        }
         SDL_Log("Value changed: action %u", event.actionId);
       } else if (event.type == UIEventType::Submit) {
         SDL_Log("Submitted: action %u", event.actionId);

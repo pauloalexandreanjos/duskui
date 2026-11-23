@@ -1,5 +1,7 @@
 # DuskUI Style Creator checkpoints
 
+Checkbox styles can use a solid background with an editable mark color, or a sprite or nine-slice background with an optional check mark sprite. The preview starts checked and can be toggled to inspect both states.
+
 - [x] Inspect DuskUI controls, style schema, renderer, and SDL file dialog API.
 - [x] Add reusable JSON document parsing and writing for resource editing.
 - [x] Build the file selection view with a native JSON file picker and typed path.

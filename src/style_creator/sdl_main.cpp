@@ -33,8 +33,8 @@ using dusk::ui::detail::JsonParser;
 using dusk::ui::detail::JsonValue;
 namespace fs = std::filesystem;
 
-constexpr std::array<const char *, 8> categories{
-    "button", "window", "container", "label", "input", "combo", "image", "scrollbar"};
+constexpr std::array<const char *, 9> categories{
+    "button", "checkbox", "window", "container", "label", "input", "combo", "image", "scrollbar"};
 constexpr int width = 1280, height = 800;
 constexpr uint32_t openAction = 1, browseAction = 2, saveAction = 3,
                    backAction = 4, newAction = 5, fontsAction = 6,
@@ -676,6 +676,12 @@ struct App {
           result.comboIndicatorResource = sprite->second;
       }
     }
+    if (s.category == "checkbox") {
+      if (auto it = def->find("markColor"); it != def->end())
+        result.checkboxMarkColor = color(it->second);
+      auto mark = document.resources.find(string(*def, "markSprite"));
+      if (mark != document.resources.end()) result.checkboxMarkResource = mark->second;
+    }
     auto font = document.fonts.find(string(*def, "font"));
     result.font = font == document.fonts.end() ? document.defaultFont : font->second;
     ui.setStyle(document.styles.at(s.category).at(s.name), result);
@@ -755,7 +761,8 @@ struct App {
                  numeric(*c[i].number()), y);
     }
     if (type == "solid" && (selected.category == "button" ||
-                             selected.category == "input" || selected.category == "combo")) {
+                             selected.category == "input" || selected.category == "combo" ||
+                             selected.category == "checkbox")) {
       for (auto state : {"normal", "hover", "pressed", "focused", "disabled"}) {
         JsonValue::Array c = *def->at("color").array();
         if (auto it = def->find("states"); it != def->end() && it->second.object()) {
@@ -782,6 +789,25 @@ struct App {
       for (const auto &name : sortedKeys(sprites()))
         if (name != current) choices.push_back(name);
       label(parent, "Indicator", 16, y, 108, 32);
+      indicatorSpriteCombo = combo(parent, choices, indicatorSpriteAction,
+                                   128, y, 188, 34);
+      y += 46;
+    }
+    if (selected.category == "checkbox" && type == "solid") {
+      auto it = def->find("markColor");
+      auto c = it != def->end() && it->second.array()
+                   ? *it->second.array() : *rgba(1,1,1,1).array();
+      for (int i = 0; i < 4; ++i, y += 40)
+        property(parent, std::string("Mark ") + "RGBA"[i], "markColor", i,
+                 numeric(*c[i].number()), y);
+    } else if (selected.category == "checkbox" &&
+               (type == "sprite" || type == "nine_slice")) {
+      std::string current = string(*def, "markSprite");
+      std::vector<std::string> choices{current.empty() ? "(none)" : current};
+      if (!current.empty()) choices.push_back("(none)");
+      for (const auto &name : sortedKeys(sprites()))
+        if (name != current) choices.push_back(name);
+      label(parent, "Check mark", 16, y, 108, 32);
       indicatorSpriteCombo = combo(parent, choices, indicatorSpriteAction,
                                    128, y, 188, 34);
       y += 46;
@@ -905,6 +931,10 @@ struct App {
       ui.setButtonStyle(id, sid);
       ui.setButtonFont(id, ui.style(sid)->font);
       ui.addButton(stage, id, Layer::Inner, p(122, 165 + resultOffset, 300, 68));
+    } else if (category == "checkbox") {
+      auto id = ui.createCheckbox(true);
+      ui.setCheckboxStyle(id, sid);
+      ui.addCheckbox(stage, id, Layer::Inner, p(240, 165 + resultOffset, 64, 64));
     } else if (category == "label") {
       auto id = ui.createLabel("Example label");
       ui.setLabelStyle(id, sid);
@@ -1125,6 +1155,7 @@ struct App {
     def->erase("color"); def->erase("sprite"); def->erase("slice");
     def->erase("dest"); def->erase("states");
     def->erase("indicatorColor"); def->erase("indicatorSprite");
+    def->erase("markColor"); def->erase("markSprite");
     (*def)["type"] = value(type);
     if (type == "solid") (*def)["color"] = rgba(0,0,0,1);
     if (type == "sprite" || type == "nine_slice") {
@@ -1145,7 +1176,7 @@ struct App {
     if (!in || !def) return;
     auto n = parseNumber(in->text);
     if (!n || *n < 0 || (prop.key == "color" || prop.key == "textColor" ||
-          prop.key == "indicatorColor" ||
+          prop.key == "indicatorColor" || prop.key == "markColor" ||
           prop.key.starts_with("states.") ? *n > 1 : false)) {
       status = "Enter a number in the allowed range";
       return;
@@ -1161,7 +1192,7 @@ struct App {
     } else {
       auto &entry = (*def)[prop.key];
       if (!entry.array())
-        entry = prop.key == "indicatorColor" ? rgba(1,1,1,1)
+        entry = (prop.key == "indicatorColor" || prop.key == "markColor") ? rgba(1,1,1,1)
                                                : rgba(0,0,0,0);
       a = entry.array();
     }
@@ -1367,6 +1398,8 @@ struct App {
         if (!oldName.empty() &&
             string(styleDefinition, "indicatorSprite") == oldName)
           styleDefinition["indicatorSprite"] = value(newName);
+        if (!oldName.empty() && string(styleDefinition, "markSprite") == oldName)
+          styleDefinition["markSprite"] = value(newName);
         if (!oldName.empty()) {
           auto states = styleDefinition.find("states");
           if (states != styleDefinition.end() && states->second.object())
@@ -1401,7 +1434,8 @@ struct App {
       for (auto &[styleName, entry] : object(defs)) {
         auto &definition = object(entry);
         bool inUse = string(definition, "sprite") == selectedSprite ||
-                     string(definition, "indicatorSprite") == selectedSprite;
+                     string(definition, "indicatorSprite") == selectedSprite ||
+                     string(definition, "markSprite") == selectedSprite;
         if (auto states = definition.find("states");
             states != definition.end() && states->second.object())
           for (const auto &[state, sprite] : object(states->second))
@@ -1482,8 +1516,9 @@ struct App {
           auto *d = selectedDefinition();
           if (c && d) {
             const std::string &chosen = c->items[c->selected];
-            if (chosen == "(none)") d->erase("indicatorSprite");
-            else (*d)["indicatorSprite"] = value(chosen);
+            const char *key = selected.category == "checkbox" ? "markSprite" : "indicatorSprite";
+            if (chosen == "(none)") d->erase(key);
+            else (*d)[key] = value(chosen);
             makeStyle(selected); dirty = true; buildEditor();
           }
           continue;

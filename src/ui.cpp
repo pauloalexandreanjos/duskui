@@ -189,6 +189,12 @@ ButtonId UIContext::createButton(std::string s, uint32_t a) {
   staticTextPending_ = true;
   return id;
 }
+CheckboxId UIContext::createCheckbox(bool checked, uint32_t actionId) {
+  Checkbox checkbox;
+  checkbox.checked = checked;
+  checkbox.actionId = actionId;
+  return checkboxes_.create(checkbox);
+}
 LabelId UIContext::createLabel(std::string s) {
   Label l;
   l.text = std::move(s);
@@ -259,6 +265,8 @@ bool UIContext::valid(ComponentRef r) const {
     return containers_.contains({r.index, r.generation});
   case ComponentType::Button:
     return buttons_.contains({r.index, r.generation});
+  case ComponentType::Checkbox:
+    return checkboxes_.contains({r.index, r.generation});
   case ComponentType::Label:
     return labels_.contains({r.index, r.generation});
   case ComponentType::Input:
@@ -329,6 +337,10 @@ uint32_t UIContext::actionFor(ComponentRef r) const {
     auto *value = buttons_.tryGet({r.index, r.generation});
     return value ? value->actionId : 0;
   }
+  case ComponentType::Checkbox: {
+    auto *value = checkboxes_.tryGet({r.index, r.generation});
+    return value ? value->actionId : 0;
+  }
   case ComponentType::Input: {
     auto *value = inputs_.tryGet({r.index, r.generation});
     return value ? value->actionId : 0;
@@ -355,6 +367,10 @@ ElementId UIContext::attached(ComponentRef r) const {
   }
   case ComponentType::Button: {
     auto *p = buttons_.tryGet({r.index, r.generation});
+    return p ? p->placement : ElementId{};
+  }
+  case ComponentType::Checkbox: {
+    auto *p = checkboxes_.tryGet({r.index, r.generation});
     return p ? p->placement : ElementId{};
   }
   case ComponentType::Label: {
@@ -387,6 +403,9 @@ void UIContext::setAttached(ComponentRef r, ElementId e) {
     break;
   case ComponentType::Button:
     buttons_.tryGet({r.index, r.generation})->placement = e;
+    break;
+  case ComponentType::Checkbox:
+    checkboxes_.tryGet({r.index, r.generation})->placement = e;
     break;
   case ComponentType::Label:
     labels_.tryGet({r.index, r.generation})->placement = e;
@@ -524,6 +543,9 @@ void UIContext::destroyComponent(ComponentRef r) {
     break;
   case ComponentType::Button:
     buttons_.destroy({r.index, r.generation});
+    break;
+  case ComponentType::Checkbox:
+    checkboxes_.destroy({r.index, r.generation});
     break;
   case ComponentType::Label:
     labels_.destroy({r.index, r.generation});
@@ -775,6 +797,37 @@ bool UIContext::setButtonFont(ButtonId id, FontId font) {
     return false;
   button->font = font;
   staticTextPending_ = true;
+  dirty_ |= Visual;
+  return true;
+}
+bool UIContext::setButtonIcon(ButtonId id, ResourceId icon) {
+  auto *button = buttons_.tryGet(id);
+  if (!button || (icon.valid() && !resources_.contains(icon)))
+    return false;
+  button->icon = icon;
+  staticTextPending_ = true;
+  dirty_ |= Visual;
+  return true;
+}
+bool UIContext::setCheckboxChecked(CheckboxId id, bool checked) {
+  auto *checkbox = checkboxes_.tryGet(id);
+  if (!checkbox) return false;
+  checkbox->checked = checked;
+  dirty_ |= Visual;
+  return true;
+}
+bool UIContext::setCheckboxEnabled(CheckboxId id, bool enabled) {
+  auto *checkbox = checkboxes_.tryGet(id);
+  if (!checkbox) return false;
+  checkbox->enabled = enabled;
+  if (!enabled && checkbox->placement.valid()) clearInteraction(checkbox->placement);
+  dirty_ |= Visual | InputDirty;
+  return true;
+}
+bool UIContext::setCheckboxStyle(CheckboxId id, StyleId style) {
+  auto *checkbox = checkboxes_.tryGet(id);
+  if (!checkbox || !styles_.contains(style)) return false;
+  checkbox->style = style;
   dirty_ |= Visual;
   return true;
 }
@@ -1068,7 +1121,18 @@ void UIContext::update(float deltaSeconds) {
           double(std::numeric_limits<Uint64>::max() / 2));
       const auto wholeMilliseconds = static_cast<Uint64>(milliseconds);
       resource->fractionalMilliseconds = milliseconds - wholeMilliseconds;
+      const auto *oldFrame = resource->spriteState.currentFrame();
+      const float oldWidth = oldFrame ? oldFrame->source.w : 0;
+      const float oldHeight = oldFrame ? oldFrame->source.h : 0;
       resource->spriteState.update(wholeMilliseconds);
+      const auto *newFrame = resource->spriteState.currentFrame();
+      if (newFrame && (oldWidth != newFrame->source.w || oldHeight != newFrame->source.h)) {
+        const auto id = resources_.handleAt(i);
+        for (size_t j = 0; j < buttons_.slots(); ++j) {
+          const auto *button = buttons_.tryGet(buttons_.handleAt(j));
+          if (button && button->icon == id) { dirty_ |= Visual; break; }
+        }
+      }
     }
   }
   if (!(dirty_ & Layout))
@@ -1101,7 +1165,7 @@ void UIContext::prepareStaticText(Renderer &renderer, Window &window,
   }
   for (size_t i = 0; i < buttons_.slots(); ++i) {
     auto *button = buttons_.tryGet(buttons_.handleAt(i));
-    if (!button || button->text.empty())
+    if (!button || button->text.empty() || button->icon.valid())
       continue;
     auto *style = styles_.tryGet(button->style);
     Color color = style ? style->text : Color::white();
@@ -1381,6 +1445,7 @@ void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
         continue;
       }
       StyleId sid{};
+      ResourceId buttonIcon{};
       std::string value;
       TextId rasterizedText = INVALID_TEXT;
       bool hovered = eid == hovered_, pressed = eid == captured_,
@@ -1391,8 +1456,14 @@ void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
           continue;
         sid = b->style;
         value = b->text;
+        buttonIcon = b->icon;
         rasterizedText = b->rasterizedText;
         disabledButton = !b->enabled || !e->placement.enabled;
+      } else if (ref.type == ComponentType::Checkbox) {
+        auto *checkbox = checkboxes_.tryGet({ref.index, ref.generation});
+        if (!checkbox) continue;
+        sid = checkbox->style;
+        disabledButton = !checkbox->enabled || !e->placement.enabled;
       } else if (ref.type == ComponentType::Input ||
                  ref.type == ComponentType::Textbox) {
         auto *p = editable(ref);
@@ -1443,6 +1514,54 @@ void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
         }
       }
       commands_.push_back(std::move(bg));
+      if (ref.type == ComponentType::Checkbox) {
+        auto *checkbox = checkboxes_.tryGet({ref.index, ref.generation});
+        if (checkbox && checkbox->checked) {
+          Command mark;
+          mark.rect = {r.x + r.w * .25f, r.y + r.h * .25f,
+                       r.w * .5f, r.h * .5f};
+          if (s && (s->backgroundType == BackgroundType::Texture ||
+                    s->backgroundType == BackgroundType::NineSlice)) {
+            if (s->checkboxMarkResource.valid()) {
+              mark.type = CommandType::DrawSprite;
+              mark.resource = s->checkboxMarkResource;
+              commands_.push_back(mark);
+            }
+          } else {
+            mark.type = CommandType::DrawRect;
+            mark.color = s ? s->checkboxMarkColor : Color::white();
+            if (disabledButton) mark.color = grayscale(mark.color);
+            commands_.push_back(mark);
+          }
+        }
+        continue;
+      }
+      if (buttonIcon.valid()) {
+        const auto *resource = resources_.tryGet(buttonIcon);
+        if (resource) {
+          Rect source = resource->source;
+          if (resource->sprite != INVALID_SPRITE_ID) {
+            if (const auto *frame = resource->spriteState.currentFrame())
+              source = frame->source;
+          }
+          const float availableW = std::max(0.f, r.w - 8.f);
+          const float availableH = std::max(0.f, r.h - 8.f);
+          const float sourceW = source.w > 0 && source.h > 0 ? source.w : 1.f;
+          const float sourceH = source.w > 0 && source.h > 0 ? source.h : 1.f;
+          const float scale = std::min(availableW / sourceW, availableH / sourceH);
+          const float iconW = sourceW * scale, iconH = sourceH * scale;
+          if (iconW > 0 && iconH > 0) {
+            Command icon;
+            icon.type = CommandType::DrawSprite;
+            icon.resource = buttonIcon;
+            icon.rect = {r.x + (r.w - iconW) * .5f,
+                         r.y + (r.h - iconH) * .5f, iconW, iconH};
+            icon.grayscale = disabledButton;
+            commands_.push_back(std::move(icon));
+          }
+        }
+        continue;
+      }
       const float indicatorSize =
           std::min({12.f, std::max(0.f, r.w - 8.f),
                     std::max(0.f, r.h - 8.f)});
@@ -2480,7 +2599,12 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
         if (button && !button->enabled)
           return true;
       }
+      if (e->component.type == ComponentType::Checkbox) {
+        auto *checkbox = checkboxes_.tryGet({e->component.index, e->component.generation});
+        if (checkbox && !checkbox->enabled) return true;
+      }
       setFocus(e->component.type == ComponentType::Button ||
+                       e->component.type == ComponentType::Checkbox ||
                        e->component.type == ComponentType::Input ||
                        e->component.type == ComponentType::Textbox ||
                        e->component.type == ComponentType::Combo
@@ -2548,6 +2672,12 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
         auto *b = buttons_.tryGet({ref.index, ref.generation});
         if (b && b->enabled && e->placement.enabled)
           events_.push_back({UIEventType::Click, ref, b->actionId});
+      } else if (ref.type == ComponentType::Checkbox) {
+        auto *checkbox = checkboxes_.tryGet({ref.index, ref.generation});
+        if (checkbox && checkbox->enabled && e->placement.enabled) {
+          checkbox->checked = !checkbox->checked;
+          events_.push_back({UIEventType::ValueChanged, ref, checkbox->actionId});
+        }
       } else if (ref.type == ComponentType::Combo) {
         auto *c = combos_.tryGet({ref.index, ref.generation});
         if (c && !c->items.empty()) {
@@ -2613,6 +2743,11 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
                 if (!button || !button->enabled)
                   continue;
               }
+              if (e->component.type == ComponentType::Checkbox) {
+                auto *checkbox = checkboxes_.tryGet(
+                    {e->component.index, e->component.generation});
+                if (!checkbox || !checkbox->enabled) continue;
+              }
               if (e->component.type == ComponentType::Container)
                 self(self, {e->component.index, e->component.generation},
                      depth + 1);
@@ -2656,6 +2791,16 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
       auto *b = buttons_.tryGet({e->component.index, e->component.generation});
       if (b && b->enabled && e->placement.enabled)
         events_.push_back({UIEventType::Click, e->component, b->actionId});
+      return true;
+    }
+    if (e->component.type == ComponentType::Checkbox &&
+        (ev.key.key == SDLK_RETURN || ev.key.key == SDLK_SPACE)) {
+      auto *checkbox = checkboxes_.tryGet({e->component.index, e->component.generation});
+      if (checkbox && checkbox->enabled && e->placement.enabled && !ev.key.repeat) {
+        checkbox->checked = !checkbox->checked;
+        dirty_ |= Visual;
+        events_.push_back({UIEventType::ValueChanged, e->component, checkbox->actionId});
+      }
       return true;
     }
     if (e->component.type == ComponentType::Combo) {
