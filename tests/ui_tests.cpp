@@ -11,6 +11,141 @@
 using namespace dusk;
 using namespace dusk::ui;
 static bool near(float a, float b) { return std::abs(a - b) < .001f; }
+static void rendererIntegrationTest() {
+  GraphicsContext gpu;
+  const auto root = std::filesystem::path(DUSKUI_TEST_ASSET_ROOT);
+  if (!gpu.init(64, 64, root / "external/duskgpu/shaders")) {
+    std::cout << "Skipping renderer pixel checks: SDL GPU unavailable\n";
+    return;
+  }
+  const auto format = gpu.getDevice().getSwapchainTextureFormat();
+  if (format != SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM &&
+      format != SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM) {
+    std::cout << "Skipping renderer pixel checks: RGBA8/BGRA8 required\n";
+    return;
+  }
+  const bool bgra = format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
+  auto &renderer = gpu.renderer();
+  auto &textures = renderer.textures();
+  const auto base = std::filesystem::temp_directory_path() /
+      ("duskui-renderer-" + std::to_string(SDL_GetTicksNS()));
+  const auto bitmapPath = base.string() + ".bmp";
+  const auto spritePath = base.string() + ".json";
+  auto *surface = SDL_CreateSurface(2, 1, SDL_PIXELFORMAT_RGBA32);
+  assert(surface);
+  assert(SDL_WriteSurfacePixel(surface, 0, 0, 255, 0, 0, 255));
+  assert(SDL_WriteSurfacePixel(surface, 1, 0, 0, 0, 255, 255));
+  assert(SDL_SaveBMP(surface, bitmapPath.c_str()));
+  SDL_DestroySurface(surface);
+  {
+    std::ofstream definition(spritePath);
+    definition << R"({"texture":{"name":"integration","file":")"
+        << bitmapPath
+        << R"("},"frames":{"red":{"x":0,"y":0,"width":1,"height":1},"blue":{"x":1,"y":0,"width":1,"height":1}},"states":{"idle":{"frames":["red","blue"],"frame_duration_ms":100,"loop":true}}})";
+  }
+  const auto sprite = renderer.sprites().load("integration", spritePath, textures);
+  assert(sprite != INVALID_SPRITE_ID);
+  assert(textures.execute());
+  std::filesystem::remove(bitmapPath);
+  std::filesystem::remove(spritePath);
+  const auto textureId = textures.getId("integration");
+  assert(textureId != INVALID_TEXTURE_ID);
+
+  UIContext ui;
+  ui.setViewport(64, 64);
+  const auto parent = ui.rootContainer(ui.createView("renderer integration"));
+  const auto animated = ui.createSpriteResource(renderer.sprites().access(sprite), "idle");
+  const auto plain = ui.createResource(textureId, {0, 0, 2, 1});
+  assert(ui.addImage(parent, ui.createImage(animated), Layer::Inner, {0, 0, 8, 8}));
+  assert(ui.addImage(parent, ui.createImage(plain), Layer::Inner, {8, 0, 8, 8}));
+  for (const auto &[resource, x] :
+       {std::pair{plain, 0.f}, std::pair{animated, 16.f}}) {
+    const auto button = ui.createButton("");
+    assert(ui.setButtonIcon(button, resource));
+    assert(ui.setButtonEnabled(button, false));
+    assert(ui.addButton(parent, button, Layer::Inner, {x, 8, 16, 16}));
+  }
+  Style nine;
+  nine.backgroundType = BackgroundType::NineSlice;
+  nine.nineSlice = {plain, 1, 1, 0, 0, 4, 4, 0, 0};
+  const auto image = ui.createImage(plain);
+  assert(ui.setImageStyle(image, ui.createStyle(nine)));
+  assert(ui.addImage(parent, image, Layer::Inner, {32, 0, 8, 8}));
+  ui.update(.1f); // Both sprite draws must use the second animation frame.
+  ui.buildRenderCommands();
+
+  auto *device = gpu.getDevice().pointer();
+  SDL_GPUTextureCreateInfo info{};
+  info.type = SDL_GPU_TEXTURETYPE_2D;
+  info.format = format;
+  info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+  info.width = info.height = 64;
+  info.layer_count_or_depth = info.num_levels = 1;
+  auto *output = SDL_CreateGPUTexture(device, &info);
+  assert(output);
+  SDL_GPUTransferBufferCreateInfo transferInfo{};
+  transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+  transferInfo.size = 64 * 64 * 4;
+  auto *download = SDL_CreateGPUTransferBuffer(device, &transferInfo);
+  assert(download);
+
+  // Exercise both caller sampler settings; UI draws must restore either one.
+  for (auto mode : {SamplerMode::Linear, SamplerMode::Nearest}) {
+    assert(renderer.changeSamplerMode(mode));
+    auto *commands = SDL_AcquireGPUCommandBuffer(device);
+    assert(commands);
+    Frame frame(commands, nullptr, 64, 64);
+    Target target(commands, output, 64, 64);
+    target.clear().color(Color(0, 0, 0, 0)).beginPass();
+    ui.submitRenderCommands(renderer, frame, target, textures);
+    assert(renderer.getSamplerMode() == mode);
+    auto &texture = textures.access(textureId);
+    renderer.drawText(target, texture, {0, 0, 2, 1}, {0, 32, 8, 8},
+                      Color(.5f, .25f, 1, .5f));
+    renderer.drawText(target, texture, {0, 0, 2, 1}, {8, 32, 8, 8});
+    renderer.drawText(target, texture, {0, 0, 2, 1}, {16, 32, 8, 8},
+                      Color(1, 1, 1, 0));
+    target.endPass();
+    auto *copy = SDL_BeginGPUCopyPass(commands);
+    assert(copy);
+    SDL_GPUTextureRegion region{};
+    region.texture = output;
+    region.w = region.h = 64;
+    region.d = 1;
+    SDL_GPUTextureTransferInfo transfer{};
+    transfer.transfer_buffer = download;
+    SDL_DownloadFromGPUTexture(copy, &region, &transfer);
+    SDL_EndGPUCopyPass(copy);
+    assert(frame.submit());
+    assert(SDL_WaitForGPUIdle(device));
+    const auto *pixels = static_cast<const Uint8 *>(
+        SDL_MapGPUTransferBuffer(device, download, false));
+    assert(pixels);
+    auto expect = [&](int x, int y, Color color) {
+      const float rgba[] = {color.red(), color.green(), color.blue(), color.alpha()};
+      for (int channel = 0; channel < 4; ++channel) {
+        const int stored = bgra && channel != 3 ? 2 - channel : channel;
+        assert(std::abs(pixels[(y * 64 + x) * 4 + stored] -
+                        std::round(rgba[channel] * 255)) <= 2);
+      }
+    };
+    expect(3, 3, Color(0, 0, 1)); // Animated sprite source rectangle.
+    expect(11, 3, Color(1, 0, 0)); // Nearest sampling at the red/blue edge.
+    expect(12, 3, Color(0, 0, 1));
+    expect(7, 15, Color::white()); // Disabled texture icon, nearest grayscale.
+    expect(23, 15, Color::white()); // Disabled animated sprite icon.
+    expect(35, 3, Color(1, 0, 0)); // Nine-slice borders retain nearest sampling.
+    expect(36, 3, Color(0, 0, 1));
+    expect(0, 35, Color(.25f, 0, 0, .5f)); // Tint RGB and alpha blend together.
+    expect(7, 35, Color(0, 0, .5f, .5f));
+    expect(8, 35, Color(1, 0, 0)); // Untinted drawing remains unaffected.
+    expect(15, 35, Color(0, 0, 1));
+    expect(16, 35, Color(0, 0, 0, 0));
+    SDL_UnmapGPUTransferBuffer(device, download);
+  }
+  SDL_ReleaseGPUTransferBuffer(device, download);
+  SDL_ReleaseGPUTexture(device, output);
+}
 static void jsonRoundTripTest() {
   std::ifstream source(std::filesystem::path(DUSKUI_TEST_ASSET_ROOT) /
                        "assets/ui/demo.json", std::ios::binary);
@@ -1911,6 +2046,7 @@ static void hintAnimationTests() {
   assert(near(opacity(), 1));
 }
 int main() {
+  rendererIntegrationTest();
   hintTests();
   hintAnimationTests();
   checkboxTests();

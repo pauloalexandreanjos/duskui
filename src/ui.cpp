@@ -1773,6 +1773,27 @@ struct ResourceFrame {
   TextureId texture;
   Rect source;
 };
+// DuskGPU's grayscale API uses the renderer's current sampler. Keep UI artwork
+// crisp without changing the sampler used by text or the host application.
+class ScopedSamplerMode {
+public:
+  ScopedSamplerMode(Renderer &renderer, SamplerMode mode)
+      : renderer_(renderer), previous_(renderer.getSamplerMode()) {
+    renderer_.changeSamplerMode(mode);
+  }
+  ~ScopedSamplerMode() { renderer_.changeSamplerMode(previous_); }
+  ScopedSamplerMode(const ScopedSamplerMode &) = delete;
+  ScopedSamplerMode &operator=(const ScopedSamplerMode &) = delete;
+
+private:
+  Renderer &renderer_;
+  SamplerMode previous_;
+};
+void drawGrayscaleNearest(Renderer &renderer, Target &target,
+                          const Texture &texture, Rect source, Rect destination) {
+  ScopedSamplerMode sampler(renderer, SamplerMode::Nearest);
+  renderer.drawGrayscale(target, texture, source, destination);
+}
 std::optional<ResourceFrame> resourceFrame(Renderer &renderer,
                                            const Resource &resource) {
   if (resource.sprite != INVALID_SPRITE_ID) {
@@ -1834,8 +1855,7 @@ void drawNine(Renderer &renderer, Target &target, TextureManager &textures,
       Rect source{sx[x], sy[y], sx[x + 1] - sx[x], sy[y + 1] - sy[y]};
       Rect destination{dx[x], dy[y], dx[x + 1] - dx[x], dy[y + 1] - dy[y]};
       if (grayscale)
-        renderer.drawBlackAndWhite(target, *tex, source, destination,
-                                   SamplerMode::Nearest);
+        drawGrayscaleNearest(renderer, target, *tex, source, destination);
       else
         renderer.drawTexture(target, *tex, source, destination,
                              SamplerMode::Nearest);
@@ -1984,7 +2004,7 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
         }
         target.scissor(scale(textClip));
         if (c.grayscale)
-          renderer.drawBlackAndWhite(target, texture, source, destination);
+          renderer.drawGrayscale(target, texture, source, destination);
         else
           renderer.drawText(target, texture, source, destination);
         target.scissor(scale(current));
@@ -2148,15 +2168,6 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
       drawNine(renderer, target, textures, *res, scale(c.rect), n, c.grayscale);
       continue;
     }
-    if (res->sprite != INVALID_SPRITE_ID && !c.grayscale) {
-      try {
-        const Sprite &sprite = renderer.sprites().access(res->sprite);
-        renderer.drawSprite(target, sprite, res->spriteState, scale(c.rect),
-                            SamplerMode::Nearest);
-      } catch (...) {
-      }
-      continue;
-    }
     auto frame = resourceFrame(renderer, *res);
     if (!frame)
       continue;
@@ -2166,8 +2177,7 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
       if (src.w <= 0 || src.h <= 0)
         src = {0, 0, float(tex.getWidth()), float(tex.getHeight())};
       if (c.grayscale)
-        renderer.drawBlackAndWhite(target, tex, src, scale(c.rect),
-                                   SamplerMode::Nearest);
+        drawGrayscaleNearest(renderer, target, tex, src, scale(c.rect));
       else
         renderer.drawTexture(target, tex, src, scale(c.rect),
                              SamplerMode::Nearest);

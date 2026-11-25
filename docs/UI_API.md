@@ -2,6 +2,25 @@
 
 `DuskUI::UI` is a C++20 static library. Include `<duskui/ui.hpp>` and link the CMake target. The library stores views, containers, elements, controls, styles, and resources in typed generational pools. Only handles survive pool mutations. `tryGet` inside a pool yields a short lived pointer; `UIContext::element`, `container`, `button`, `input`, and `textbox` yield read only inspection pointers with the same lifetime rule.
 
+## DuskGPU dependency
+
+CMake uses the DuskGPU checkout in `external/duskgpu` and links its public
+`DuskGPU::DuskGPU` target. SDL3, SDL3_image, SDL3_ttf, FFmpeg development libraries,
+and `glslc` are required by that dependency.
+
+Hint fading requires the `Renderer::drawText(..., Color tint)` overload. The
+bundled checkout has this small renderer extension applied. Because `external/`
+is ignored by DuskUI's Git repository, the change is also saved in
+[duskgpu-text-tint.patch](../patches/duskgpu-text-tint.patch). After replacing the
+dependency with a checkout that lacks the overload, apply it from the DuskUI root:
+
+```sh
+git -C external/duskgpu apply ../../patches/duskgpu-text-tint.patch
+```
+
+The extension reuses DuskGPU's glyph tint pipeline and needs no shader changes
+or additional text textures.
+
 ## Frame loop
 
 ```cpp
@@ -28,17 +47,18 @@ ui.buildRenderCommands();
 ui.submitRenderCommands(renderer, frame, target, renderer.textures());
 ```
 
-DuskGPU's `Renderer::drawRect`, `drawText`, `drawTexture`, `drawSprite`, and `drawTextGlyphs` submit the ordered commands. `Target::scissor` implements the clip stack. For manually built interfaces, call `TextManager::loadFont` and `createAtlas` before submitting text commands; `loadUIJson` performs those calls for JSON fonts. Pass the loaded `FontId` (or `document.defaultFont`) and its DuskGPU `Window` to `prepareStaticText` before opening a render pass. The application owns DuskGPU, the SDL window, events, and rendering schedule; it must keep GPU resources alive while UI resources refer to their texture or sprite IDs.
+DuskGPU's `Renderer::drawRect`, `drawText`, `drawTexture`, `drawGrayscale`, and `drawTextGlyphs` submit the ordered commands. Sprite draws resolve the current animation frame and submit its texture/source rectangle with `drawTexture`. `Target::scissor` implements the clip stack. For manually built interfaces, call `TextManager::loadFont` and `createAtlas` before submitting text commands; `loadUIJson` performs those calls for JSON fonts. Pass the loaded `FontId` (or `document.defaultFont`) and its DuskGPU `Window` to `prepareStaticText` before opening a render pass. The application owns DuskGPU, the SDL window, events, and rendering schedule; it must keep GPU resources alive while UI resources refer to their texture or sprite IDs.
 
 Labels and button captions use text textures rasterized once by `TextManager::createText`. Combo choices are also rasterized once per choice, so changing the selection reuses an existing texture. Call `prepareStaticText` before each frame to prepare newly created text and refresh cached captions after style color changes. The older `prepareLabelTextures` name remains an alias. Inputs continue using the glyph atlas. A label changed with `setLabelText` switches to glyph rendering; any static text whose rasterization fails also falls back to glyphs. Disabled buttons draw their cached captions in grayscale. DuskGPU owns rasterized text textures until its text manager is destroyed. Text textures and glyphs stay at font pixel size when the logical viewport is scaled, while placement and clipping follow the viewport scale.
 
-Load a sprite definition with `renderer.sprites().load(name, jsonPath, renderer.textures())`, then finish the texture upload with `renderer.textures().execute()`. Create a UI resource with `ui.createSpriteResource(renderer.sprites().access(spriteId), "idle")`, where `"idle"` is a state name in the sprite definition. Pass that resource to `createImage(resource)` and `addImage(parent, image, layer, placement)`. Sprite resources use DuskGPU's `SpriteState` and `Renderer::drawSprite`; call `ui.update(deltaSeconds)` once per frame to advance animation. Images do not create containers, intercept pointer hits, or join keyboard focus. Sharing a resource between images also shares its playback position. Keep the sprite manager and textures alive while UI resources reference them.
+Load a sprite definition with `renderer.sprites().load(name, jsonPath, renderer.textures())`, then finish the texture upload with `renderer.textures().execute()`. Create a UI resource with `ui.createSpriteResource(renderer.sprites().access(spriteId), "idle")`, where `"idle"` is a state name in the sprite definition. Pass that resource to `createImage(resource)` and `addImage(parent, image, layer, placement)`. Sprite resources use DuskGPU's `SpriteState`; call `ui.update(deltaSeconds)` once per frame to advance animation. Images do not create containers, intercept pointer hits, or join keyboard focus. Sharing a resource between images also shares its playback position. Keep the sprite manager and textures alive while UI resources reference them.
 
-`createResource(textureId, source)` remains available for a plain texture or source rectangle. Both resource kinds work with textured and nine-slice styles. A sprite-backed nine-slice uses the current frame as its source rectangle; grayscale rendering uses that frame through DuskGPU's `drawBlackAndWhite`. Removing an image placement destroys the image component but leaves its resource available.
+`createResource(textureId, source)` remains available for a plain texture or source rectangle. Both resource kinds work with textured and nine-slice styles. A sprite-backed nine-slice uses the current frame as its source rectangle; grayscale rendering uses that frame through DuskGPU's `drawGrayscale`. Removing an image placement destroys the image component but leaves its resource available.
 
 UI sprites, texture resources and nine-slice patches use `SamplerMode::Nearest`
 for crisp scaled artwork, including grayscale disabled states. DuskGPU's
-per-draw sampler overloads leave the renderer's selected sampler mode intact;
+per-draw texture sampler overloads leave the selected sampler mode intact.
+Grayscale artwork temporarily selects nearest sampling and restores the prior mode;
 text and application rendering continue to use that selected mode.
 
 Use `setButtonIcon(button, resource)` to show a texture or sprite inside a button in place of its caption. The icon is centered within a four-unit inset and preserves the source rectangle or sprite frame's aspect ratio. For a texture with an unspecified source size, the icon uses a square area. Clear the icon with `setButtonIcon(button, {})` to restore the caption. Disabled button icons render in grayscale. Icon resources belong to the UI context and can be shared; the application must keep their textures and sprites alive.
