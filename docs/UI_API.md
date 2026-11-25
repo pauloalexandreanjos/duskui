@@ -36,7 +36,25 @@ Load a sprite definition with `renderer.sprites().load(name, jsonPath, renderer.
 
 `createResource(textureId, source)` remains available for a plain texture or source rectangle. Both resource kinds work with textured and nine-slice styles. A sprite-backed nine-slice uses the current frame as its source rectangle; grayscale rendering uses that frame through DuskGPU's `drawBlackAndWhite`. Removing an image placement destroys the image component but leaves its resource available.
 
+UI sprites, texture resources and nine-slice patches use `SamplerMode::Nearest`
+for crisp scaled artwork, including grayscale disabled states. DuskGPU's
+per-draw sampler overloads leave the renderer's selected sampler mode intact;
+text and application rendering continue to use that selected mode.
+
 Use `setButtonIcon(button, resource)` to show a texture or sprite inside a button in place of its caption. The icon is centered within a four-unit inset and preserves the source rectangle or sprite frame's aspect ratio. For a texture with an unspecified source size, the icon uses a square area. Clear the icon with `setButtonIcon(button, {})` to restore the caption. Disabled button icons render in grayscale. Icon resources belong to the UI context and can be shared; the application must keep their textures and sprites alive.
+
+Call `ui.addHint(button, "This opens settings")` to attach a short hint to a component. Container, button, checkbox, label, input, textbox, combo, image, and element handles are accepted, including components before placement. Calling it again replaces the text; an empty string removes it. The hint follows the mouse, stays inside the viewport, and is drawn above the view without changing hit testing. It uses the default font passed to `prepareStaticText`; call that method each frame before rendering. The hint texture is reused while its text and font stay the same. Text changes create a new texture, which DuskGPU retains until its text manager is destroyed.
+
+Hints wait for 500 ms of hover over the same component, then fade in over 200 ms
+(`HintDelaySeconds` and `HintFadeSeconds`). Call `update(deltaSeconds)` once per
+frame to advance this timing; additional zero-argument updates only resolve
+layout and hint ownership. The text and background fade together using the
+cached text texture. Moving within the same component preserves the timer;
+switching components, changing hint text, hiding/disabling its placement or an
+ancestor, mouse leave, focus loss, view changes and clicks restart it. Reapplying
+unchanged hint text preserves the timer. Hints stay hidden during mouse capture,
+dragging, resizing and while hovering combo popup options. Fade updates only
+invalidate visual commands, never layout.
 
 ## JSON resources and code-defined views
 
@@ -44,7 +62,7 @@ Include `<duskui/ui_json.hpp>` and call `loadUIJson(ui, path, options)` before c
 
 See [UI_SCHEMA.md](UI_SCHEMA.md) for the complete format. A style is nested under its component group, for example `styles.button.primary` or `styles.window.main`. Solid, sprite, and nine-slice paints share the same fields across groups. Scrollbar track and thumb styles can also use sprites.
 
-Combos show an indicator on the right of their closed control. A solid combo draws a small two-line down arrow; set `indicatorColor` in its JSON style or `Style::comboIndicatorColor` in C++ to choose its color. A sprite or nine-slice combo can draw a separate icon there with `indicatorSprite` or `Style::comboIndicatorResource`. The indicator sprite is optional. The selected text is clipped before the indicator.
+Combos show an indicator on the right of their closed control. A solid combo draws a small two-line down arrow; set `indicatorColor` in its JSON style or `Style::comboIndicatorColor` in C++ to choose its color. A sprite or nine-slice combo can draw a separate icon there with `indicatorSprite` or `Style::comboIndicatorResource`. The optional sprite indicator fits the available height with a four-unit inset, preserves its source frame's aspect ratio, and stays right-aligned. Animated indicators refresh their geometry when frame dimensions change. The selected text is clipped before the indicator.
 
 
 Create and mount the UI in C++:
@@ -80,9 +98,17 @@ When `processEvent` receives the SDL window, hovering a resize grip selects an S
 
 ## Input and event lifetime
 
+Combo popup options render as solid state-colored rectangles with the combo's
+font and text color. Background sprites, nine-slices and indicator sprites render
+only on the main combo control. Selected, highlighted and pressed options retain
+their focused, hover and pressed colors respectively.
+
 Mouse clicks use capture on press and emit `Click` only when release hits the same element. Tab and Shift+Tab traverse enabled visible controls. Enter and Space activate focused buttons and combos. Inputs receive SDL text input separately from keydown, support UTF-8 cursor movement, selection, deletion, IME composition, and submit on Enter. Inputs and textboxes place the caret at the clicked glyph position; drag to select, Shift+click to extend a selection, or use Shift with the arrow, Home, and End keys. Glyph hit positions are cached during rendering; a click before the first render places the caret at the end. Ctrl or Cmd with A selects all, C copies, X cuts, and V pastes. Copy works for read-only controls; cut and paste leave them unchanged. Clipboard edits emit `ValueChanged` when text changes and respect `maxBytes`. Pasted line breaks become spaces in inputs and newlines in textboxes. `drainEvents()` returns and clears queued value, focus, click, submit, and close requests. Event source identifiers are snapshots; validate the component handle before reading live state after removal. Switching views preserves their component state and clears interaction capture/focus.
 
 Inputs scroll their text horizontally to keep the caret visible when the value exceeds the field width. Moving the caret back through the text scrolls toward the start; deleting text or resizing the field clamps the scroll offset.
+
+Empty inputs and textboxes display their placeholder in light gray (`#CCCCCC`).
+Entered text and active IME composition use the input style's text color.
 
 `createTextbox(placeholder, actionId)` creates a separate multiline editable component. Place it with `addTextbox`, style it with `setTextboxStyle`, set its glyph font with `setTextboxFont`, and set initial content with `setTextboxText`. `textbox(id)` exposes its text, cursor, selection, and scroll state through a short-lived read-only pointer. Textboxes accept the same `StyleId` as inputs, including styles loaded from `styles.input`. Enter inserts a newline, Ctrl+Enter emits `Submit`, Up and Down move between lines, and Home and End move to the current line's edges (Ctrl+Home/End move to the whole text's edges). Changes emit `ValueChanged`. Text is clipped inside the textbox and scrolls horizontally and vertically to keep the caret visible. Long lines scroll horizontally; automatic word wrapping is not implemented.
 

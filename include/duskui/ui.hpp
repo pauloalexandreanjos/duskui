@@ -293,7 +293,8 @@ enum class CommandType : uint8_t {
   DrawSprite,
   DrawNineSlice,
   DrawText,
-  DrawRasterText
+  DrawRasterText,
+  DrawHint
 };
 struct Command {
   CommandType type = CommandType::DrawRect;
@@ -311,6 +312,7 @@ struct Command {
        centered = false;
 };
 enum Dirty : uint8_t { Clean = 0, Layout = 1, Visual = 2, InputDirty = 4 };
+inline constexpr float HintDelaySeconds = .5f, HintFadeSeconds = .2f;
 
 class UIContext {
 public:
@@ -399,6 +401,17 @@ public:
   bool setButtonStyle(ButtonId, StyleId);
   bool setButtonFont(ButtonId, FontId);
   bool setButtonIcon(ButtonId, ResourceId);
+  // Passing an empty string removes the hint. Components may be unattached.
+  bool addHint(ComponentRef, std::string);
+  bool addHint(ElementId id, std::string text);
+  bool addHint(ContainerId id, std::string text) { return addHint(componentRef(ComponentType::Container, id), std::move(text)); }
+  bool addHint(ButtonId id, std::string text) { return addHint(componentRef(ComponentType::Button, id), std::move(text)); }
+  bool addHint(CheckboxId id, std::string text) { return addHint(componentRef(ComponentType::Checkbox, id), std::move(text)); }
+  bool addHint(LabelId id, std::string text) { return addHint(componentRef(ComponentType::Label, id), std::move(text)); }
+  bool addHint(InputId id, std::string text) { return addHint(componentRef(ComponentType::Input, id), std::move(text)); }
+  bool addHint(TextboxId id, std::string text) { return addHint(componentRef(ComponentType::Textbox, id), std::move(text)); }
+  bool addHint(ComboId id, std::string text) { return addHint(componentRef(ComponentType::Combo, id), std::move(text)); }
+  bool addHint(ImageId id, std::string text) { return addHint(componentRef(ComponentType::Image, id), std::move(text)); }
   bool setCheckboxChecked(CheckboxId, bool);
   bool setCheckboxEnabled(CheckboxId, bool);
   bool setCheckboxStyle(CheckboxId, StyleId);
@@ -472,6 +485,16 @@ private:
   void showCombo(ComboId);
   void closeCombo();
   ElementId hitContainer(ContainerId, float, float, Rect, int depth) const;
+  ElementId hintHitContainer(ContainerId, float, float, Rect, int depth) const;
+  struct Hint {
+    ComponentRef component{};
+    std::string text;
+    FontId font = INVALID_FONT;
+    TextId texture = INVALID_TEXT;
+  };
+  Hint *currentHint();
+  void updateHint(float deltaSeconds);
+  void resetHint();
   void setFocus(ElementId, SDL_Window *);
   void setHover(ElementId);
   void clearInteraction(ElementId);
@@ -503,6 +526,7 @@ private:
   float dragStartMouseX_ = 0, dragStartMouseY_ = 0;
   float dragStartOuterX_ = 0, dragStartOuterY_ = 0;
   float lastMouseX_ = 0, lastMouseY_ = 0;
+  bool mouseInside_ = false;
   float viewportW_ = 1024, viewportH_ = 768;
   SDL_Window *lastWindow_ = nullptr;
   std::array<SDL_Cursor *, SDL_SYSTEM_CURSOR_COUNT> systemCursors_{};
@@ -512,6 +536,9 @@ private:
   bool staticTextPending_ = false;
   uint64_t layoutPasses_ = 0;
   std::vector<Command> commands_;
+  std::vector<Hint> hints_;
+  ComponentRef hintTarget_{};
+  float hintElapsed_ = 0, hintOpacity_ = 0;
   std::vector<Rect> clipStack_;
   struct TextHitStop {
     size_t byte = 0, row = 0;

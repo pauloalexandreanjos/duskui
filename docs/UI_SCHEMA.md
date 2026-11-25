@@ -70,9 +70,15 @@ Every style uses the same paint fields:
 
 For a solid `button`, `checkbox`, `input`, or `combo`, `states` may contain `normal`, `hover`, `pressed`, `focused`, and `disabled` as RGBA arrays. Missing states use the base `color`. For a sprite or nine-slice `button`, `states` may contain `hover`, `pressed`, `focused`, and `disabled` as sprite names; missing states use the base `sprite`. Other sprite and nine-slice styles use the same background image in every state.
 
+Combo popup options always use solid rectangles with the style's normal,
+hover, pressed and focused colors and its text color/font. Sprite and nine-slice
+backgrounds and arrow indicators appear only on the main combo control, never
+on individual options. A selected option uses the focused color unless it is
+highlighted or pressed.
+
 A checked solid checkbox draws a centered box with half the width and height of its background, using `markColor`. A checked sprite or nine-slice checkbox draws `markSprite` in the same area when provided. Set `Style::checkboxMarkColor` or `Style::checkboxMarkResource` in C++.
 
-Solid combo styles draw a small down arrow on the right, including when `indicatorColor` is omitted. Sprite and nine-slice combo styles draw an indicator only when `indicatorSprite` names a sprite from the top-level `sprites` object. The indicator occupies a square of at most 12 logical units, centered vertically with a 4-unit right inset. Selected text is clipped before this area. `indicatorColor` is valid only for a solid combo; `indicatorSprite` is valid only for a sprite or nine-slice combo. Code-defined styles can set `Style::comboIndicatorColor` and `Style::comboIndicatorResource`.
+Solid combo styles draw a small down arrow on the right, including when `indicatorColor` is omitted. Sprite and nine-slice combo styles draw an indicator only when `indicatorSprite` names a sprite from the top-level `sprites` object. Sprite indicators fit within the control's height minus 8 logical units (also limited by its width minus 8), preserving the current frame's aspect ratio. This keeps padded sprite frames visible rather than shrinking them to the solid arrow's 12-unit size. Solid arrows and texture resources with unspecified source dimensions use a square of at most 12 logical units. Indicators are centered vertically with a 4-unit right inset, and selected text is clipped before them. `indicatorColor` is valid only for a solid combo; `indicatorSprite` is valid only for a sprite or nine-slice combo. Code-defined styles can set `Style::comboIndicatorColor` and `Style::comboIndicatorResource`.
 
 ```json
 {

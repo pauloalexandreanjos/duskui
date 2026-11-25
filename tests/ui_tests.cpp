@@ -142,6 +142,63 @@ static void demoJsonLoadingTest() {
       assert(indicatorStyle && indicatorStyle->comboIndicatorResource ==
                                    stateDocument.document.resources.at("gameplay"));
     }
+    auto indicatorRoot = secondContext.rootContainer(
+        secondContext.createView("loaded sprite indicators"));
+    for (const auto &name : {"spriteIndicator", "nineIndicator"}) {
+      auto combo = secondContext.createCombo({name});
+      assert(secondContext.setComboStyle(combo,
+          stateDocument.document.styles.at("combo").at(name)));
+      assert(secondContext.addCombo(indicatorRoot, combo, Layer::Inner,
+                                    {0, 0, 240, 42}));
+    }
+    secondContext.buildRenderCommands();
+    size_t spriteIndicators = 0;
+    for (const auto &command : secondContext.commands()) {
+      if (command.type != CommandType::DrawSprite || command.resource !=
+          stateDocument.document.resources.at("gameplay")) continue;
+      // The loaded indicator uses a 107x204 sprite frame, not Resource::source.
+      assert(near(command.rect.h, 34));
+      assert(near(command.rect.w, 34.f * 107.f / 204.f));
+      ++spriteIndicators;
+    }
+    assert(spriteIndicators == 2);
+    const auto animatedPath = std::filesystem::temp_directory_path() /
+        ("duskui-indicator-animation-" + std::to_string(SDL_GetTicksNS()) + ".json");
+    {
+      std::ofstream definition(animatedPath);
+      definition << R"({"texture":{"name":"test-indicator-animation","file":")"
+          << (root / "assets/image.png").generic_string()
+          << R"("},"frames":{"tall":{"x":0,"y":0,"width":12,"height":24},"wide":{"x":0,"y":0,"width":24,"height":12}},"states":{"idle":{"frames":["tall","wide"],"frame_duration_ms":100,"loop":true}}})";
+    }
+    const auto animatedSprite = gpu.renderer().sprites().load(
+        "test-indicator-animation", animatedPath.string(), gpu.renderer().textures());
+    std::filesystem::remove(animatedPath);
+    assert(animatedSprite != INVALID_SPRITE_ID);
+    assert(gpu.renderer().textures().execute());
+    UIContext animatedUi;
+    auto animatedRoot = animatedUi.rootContainer(animatedUi.createView("animated indicator"));
+    auto animatedIcon = animatedUi.createSpriteResource(
+        gpu.renderer().sprites().access(animatedSprite), "idle");
+    Style animatedStyle;
+    animatedStyle.backgroundType = BackgroundType::Texture;
+    animatedStyle.comboIndicatorResource = animatedIcon;
+    auto animatedCombo = animatedUi.createCombo({"Animated"});
+    assert(animatedUi.setComboStyle(animatedCombo, animatedUi.createStyle(animatedStyle)));
+    assert(animatedUi.addCombo(animatedRoot, animatedCombo, Layer::Inner, {0, 0, 240, 42}));
+    auto checkAnimatedSize = [&](float width, float height) {
+      animatedUi.buildRenderCommands();
+      bool found = false;
+      for (const auto &command : animatedUi.commands()) {
+        if (command.type == CommandType::DrawSprite && command.resource == animatedIcon) {
+          assert(near(command.rect.w, width) && near(command.rect.h, height));
+          found = true;
+        }
+      }
+      assert(found);
+    };
+    checkAnimatedSize(17, 34);
+    animatedUi.update(.1f);
+    checkAnimatedSize(34, 17);
     assert(loaded.document.fonts.size() == 2);
     assert(loaded.document.defaultFont == loaded.document.fonts.at("myfont22"));
     assert(loaded.document.glyphFont == loaded.document.fonts.at("myfont18"));
@@ -210,6 +267,42 @@ static void demoJsonLoadingTest() {
                                                        : "main_input"));
       ui.update();
       if (scenario == 4) {
+        SDL_Event hover{};
+        hover.type = SDL_EVENT_MOUSE_MOTION;
+        hover.motion.x = 100;
+        hover.motion.y = 150;
+        ui.processEvent(hover);
+        ui.update(HintDelaySeconds + HintFadeSeconds / 2);
+        ui.prepareStaticText(gpu.renderer(), window, loaded.document.defaultFont);
+        ui.buildRenderCommands();
+        bool hintReady = false;
+        TextId hintTexture = INVALID_TEXT;
+        for (const auto &command : ui.commands())
+          if (command.type == CommandType::DrawHint) {
+            hintReady = command.text == "Type a message here" &&
+                        command.textTexture != INVALID_TEXT;
+            hintTexture = command.textTexture;
+            assert(near(command.color.alpha(), .5f));
+          }
+        assert(hintReady);
+        auto hintFrame = gpu.renderer().begin();
+        assert(hintFrame);
+        auto &hintTarget = hintFrame->getSwapchainTarget();
+        hintTarget.clear().color(Color(0, 0, 0, 1)).beginPass();
+        ui.submitRenderCommands(gpu.renderer(), *hintFrame, hintTarget,
+                                gpu.renderer().textures());
+        hintTarget.endPass();
+        assert(gpu.renderer().render(*hintFrame));
+        ui.update(HintFadeSeconds);
+        ui.prepareStaticText(gpu.renderer(), window, loaded.document.defaultFont);
+        ui.buildRenderCommands();
+        bool reusedHint = false;
+        for (const auto &command : ui.commands())
+          if (command.type == CommandType::DrawHint) {
+            reusedHint = command.textTexture == hintTexture;
+            assert(near(command.color.alpha(), 1));
+          }
+        assert(reusedHint);
         auto &textures = gpu.renderer().textures();
         textures.load("test-input-demo-icon", (root / "assets/icon.webp").string());
         auto iconTexture = textures.findId("test-input-demo-icon");
@@ -1164,6 +1257,124 @@ static void comboIndicatorTests() {
   }
   assert(solidLines == 2 && defaultLines == 2 && icons == 2);
 }
+static void comboSpriteIndicatorSizingTests() {
+  struct Case {
+    Rect source;
+    float width, height, expectedWidth, expectedHeight;
+  };
+  for (auto type : {BackgroundType::Texture, BackgroundType::NineSlice}) {
+    for (const auto &test : {
+             Case{{0, 96, 24, 24}, 240, 42, 34, 34},
+             Case{{0, 0, 24, 12}, 240, 42, 34, 17},
+             Case{{0, 0, 12, 24}, 240, 42, 17, 34},
+             Case{{0, 96, 24, 24}, 16, 12, 4, 4}}) {
+      UIContext ui;
+      auto root = ui.rootContainer(ui.createView("sprite indicator sizing"));
+      auto icon = ui.createResource(1, test.source);
+      Style style;
+      style.backgroundType = type;
+      style.comboIndicatorResource = icon;
+      auto combo = ui.createCombo({"Selected scene"});
+      assert(ui.setComboStyle(combo, ui.createStyle(style)));
+      assert(ui.addCombo(root, combo, Layer::Inner,
+                         {20, 20, test.width, test.height}));
+      ui.buildRenderCommands();
+      bool found = false;
+      for (const auto &command : ui.commands()) {
+        if (command.type == CommandType::DrawSprite && command.resource == icon) {
+          found = true;
+          assert(near(command.rect.w, test.expectedWidth));
+          assert(near(command.rect.h, test.expectedHeight));
+          assert(near(command.rect.x + command.rect.w, 20 + test.width - 4));
+          assert(near(command.rect.y + command.rect.h / 2, 20 + test.height / 2));
+        }
+        if (command.type == CommandType::DrawText && command.text == "Selected scene")
+          assert(command.rect.x + command.rect.w <=
+                 20 + test.width - test.expectedWidth - 7);
+      }
+      assert(found);
+    }
+  }
+}
+static void comboPopupSkinTests() {
+  for (auto type : {BackgroundType::SolidColor, BackgroundType::Texture,
+                    BackgroundType::NineSlice}) {
+    UIContext ui;
+    ui.setViewport(400, 300);
+    auto root = ui.rootContainer(ui.createView("combo popup skin"));
+    auto skin = ui.createResource(1, {0, 0, 24, 24});
+    auto arrow = ui.createResource(1, {24, 0, 24, 24});
+    Style style;
+    style.backgroundType = type;
+    style.resource = skin;
+    style.nineSlice.resource = skin;
+    style.comboIndicatorResource = arrow;
+    style.normal = Color(.1f, .2f, .3f, 1);
+    style.hover = Color(.2f, .3f, .4f, 1);
+    style.focused = Color(.3f, .4f, .5f, 1);
+    style.pressed = Color(.4f, .5f, .6f, 1);
+    style.text = Color(.9f, .8f, .7f, 1);
+    auto combo = ui.createCombo({"Forest", "Cave", "Town"}, 91);
+    assert(ui.setComboStyle(combo, ui.createStyle(style)));
+    assert(ui.addCombo(root, combo, Layer::Inner, {20, 20, 240, 40}));
+    SDL_Event event{};
+    event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    event.button.button = SDL_BUTTON_LEFT;
+    event.button.x = 30;
+    event.button.y = 30;
+    assert(ui.processEvent(event));
+    event.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    assert(ui.processEvent(event));
+    event = {};
+    event.type = SDL_EVENT_KEY_DOWN;
+    event.key.key = SDLK_DOWN;
+    assert(ui.processEvent(event));
+    assert(ui.combo(combo)->selected == 0 && ui.combo(combo)->highlighted == 1);
+    ui.buildRenderCommands();
+    int rows = 0, labels = 0, skins = 0, arrows = 0;
+    const Color rowColors[]{style.focused, style.hover, style.normal};
+    for (const auto &command : ui.commands()) {
+      if (command.type == CommandType::DrawNineSlice ||
+          command.type == CommandType::DrawSprite) {
+        assert(command.rect.y < 60); // No popup option repeats the skin/arrow.
+        skins += command.type == CommandType::DrawNineSlice || command.resource == skin;
+        arrows += command.type == CommandType::DrawSprite && command.resource == arrow;
+      }
+      if (command.type == CommandType::DrawRect && near(command.rect.x, 21) &&
+          command.rect.y >= 60) {
+        assert(rows < 3);
+        assert(near(command.color.red(), rowColors[rows].red()));
+        assert(near(command.color.green(), rowColors[rows].green()));
+        assert(near(command.color.blue(), rowColors[rows].blue()));
+        ++rows;
+      }
+      if (command.type == CommandType::DrawText && command.rect.y >= 60) {
+        assert(labels < 3);
+        assert(command.text == ui.combo(combo)->items[labels]);
+        assert(near(command.color.red(), style.text.red()));
+        ++labels;
+      }
+    }
+    assert(rows == 3 && labels == 3);
+    assert(skins == (type == BackgroundType::SolidColor ? 0 : 1));
+    assert(arrows == (type == BackgroundType::SolidColor ? 0 : 1));
+    event = {};
+    event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    event.button.button = SDL_BUTTON_LEFT;
+    event.button.x = 30;
+    event.button.y = 150;
+    assert(ui.processEvent(event));
+    ui.buildRenderCommands();
+    bool pressed = false;
+    for (const auto &command : ui.commands())
+      if (command.type == CommandType::DrawRect && near(command.rect.x, 21) &&
+          near(command.rect.y, 141)) {
+        pressed = true;
+        assert(near(command.color.red(), style.pressed.red()));
+      }
+    assert(pressed);
+  }
+}
 static void comboPopupTests() {
   UIContext ui;
   ui.setViewport(400, 400);
@@ -1551,7 +1762,157 @@ static void checkboxTests() {
   assert(ui.remove(placed.value));
   assert(!ui.checkbox(checkbox) && !ui.setCheckboxChecked(checkbox, false));
 }
+static void hintTests() {
+  UIContext ui;
+  ui.setViewport(300, 200);
+  auto view = ui.createView("hints");
+  auto root = ui.rootContainer(view);
+  auto button = ui.createButton("Button", 9);
+  assert(ui.addHint(button, "First hint"));
+  auto placed = ui.addButton(root, button, Layer::Inner, {10, 10, 100, 40});
+  assert(placed);
+  auto label = ui.createLabel("Label");
+  assert(ui.addHint(label, "Label hint"));
+  auto labelPlaced = ui.addLabel(root, label, Layer::Inner, {140, 10, 100, 40});
+  assert(labelPlaced);
+  auto hint = [&]() -> const Command * {
+    ui.buildRenderCommands();
+    for (const auto &command : ui.commands())
+      if (command.type == CommandType::DrawHint) return &command;
+    return nullptr;
+  };
+  assert(!hint());
+  SDL_Event motion{};
+  motion.type = SDL_EVENT_MOUSE_MOTION;
+  motion.motion.x = 20;
+  motion.motion.y = 20;
+  ui.processEvent(motion);
+  assert(!hint());
+  ui.update(HintDelaySeconds + HintFadeSeconds);
+  assert(hint() && hint()->text == "First hint" && near(hint()->rect.x, 20));
+  motion.motion.x = 30;
+  ui.processEvent(motion);
+  assert(hint() && near(hint()->rect.x, 30));
+  assert(ui.addHint(button, "Updated hint"));
+  assert(!hint());
+  ui.update(HintDelaySeconds + HintFadeSeconds);
+  assert(hint() && hint()->text == "Updated hint");
+  motion.motion.x = 150;
+  ui.processEvent(motion);
+  assert(!hint());
+  ui.update(HintDelaySeconds + HintFadeSeconds);
+  assert(hint() && hint()->text == "Label hint");
+  assert(!ui.hitTest(150, 20).valid());
+  assert(ui.addHint(labelPlaced.value, ""));
+  assert(!hint());
+  motion.motion.x = 20;
+  ui.processEvent(motion);
+  ui.update(HintDelaySeconds + HintFadeSeconds);
+  assert(hint());
+  assert(ui.setVisible(placed.value, false));
+  assert(!hint());
+  assert(ui.setVisible(placed.value, true));
+  assert(!hint());
+  ui.update(HintDelaySeconds + HintFadeSeconds);
+  assert(hint());
+  SDL_Event leave{};
+  leave.type = SDL_EVENT_WINDOW_MOUSE_LEAVE;
+  ui.processEvent(leave);
+  assert(!hint());
+  ui.processEvent(motion);
+  auto other = ui.createView("other");
+  assert(ui.changeView(other) && !hint());
+  assert(ui.changeView(view) && !hint());
+  ui.processEvent(motion);
+  ui.update(HintDelaySeconds + HintFadeSeconds);
+  assert(hint());
+  assert(ui.remove(placed.value));
+  assert(!ui.addHint(button, "stale") && !hint());
+}
+static void hintAnimationTests() {
+  UIContext ui;
+  auto view = ui.createView("hint animation");
+  auto root = ui.rootContainer(view);
+  auto button = ui.createButton("Button");
+  auto placed = ui.addButton(root, button, Layer::Inner, {10, 10, 100, 40});
+  assert(placed && ui.addHint(button, "First"));
+  auto other = ui.createButton("Other");
+  assert(ui.addButton(root, other, Layer::Inner, {120, 10, 100, 40}));
+  assert(ui.addHint(other, "Second"));
+  auto opacity = [&]() {
+    ui.buildRenderCommands();
+    for (const auto &command : ui.commands())
+      if (command.type == CommandType::DrawHint)
+        return command.color.alpha();
+    return 0.f;
+  };
+  SDL_Event motion{};
+  motion.type = SDL_EVENT_MOUSE_MOTION;
+  motion.motion.x = motion.motion.y = 20;
+  ui.processEvent(motion);
+  assert(near(opacity(), 0));
+  const auto layouts = ui.layoutPasses();
+  ui.update(HintDelaySeconds / 2);
+  assert(near(opacity(), 0));
+  ui.update(HintDelaySeconds / 2);
+  assert(near(opacity(), 0));
+  ui.update(HintFadeSeconds / 4);
+  assert(near(opacity(), .25f));
+  motion.motion.x = 30; // Motion within the owner preserves the fade.
+  ui.processEvent(motion);
+  assert(near(opacity(), .25f));
+  ui.update(HintFadeSeconds / 4);
+  assert(near(opacity(), .5f));
+  assert(ui.layoutPasses() == layouts); // Animation never dirties layout.
+  ui.update(-1);
+  ui.update(std::numeric_limits<float>::quiet_NaN());
+  ui.update(std::numeric_limits<float>::infinity());
+  assert(near(opacity(), .5f));
+  ui.update(HintFadeSeconds);
+  assert(near(opacity(), 1));
+  assert(ui.addHint(button, "First")); // An unchanged hint keeps its timer.
+  assert(near(opacity(), 1));
+  motion.motion.x = 130;
+  ui.processEvent(motion);
+  assert(near(opacity(), 0));
+  ui.update(HintDelaySeconds / 2);
+  assert(near(opacity(), 0));
+  motion.motion.x = 20;
+  ui.processEvent(motion);
+  ui.update(HintDelaySeconds / 2);
+  assert(near(opacity(), 0)); // Returning to the first owner starts fresh.
+  ui.update(HintDelaySeconds);
+  assert(near(opacity(), 1));
+  assert(ui.setEnabled(placed.value, false));
+  assert(near(opacity(), 0));
+  assert(ui.setEnabled(placed.value, true));
+  assert(near(opacity(), 0));
+  ui.update(HintDelaySeconds + HintFadeSeconds);
+  assert(near(opacity(), 1));
+  SDL_Event click{};
+  click.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+  click.button.button = SDL_BUTTON_LEFT;
+  click.button.x = click.button.y = 20;
+  ui.processEvent(click);
+  ui.update(1);
+  assert(near(opacity(), 0));
+  click.type = SDL_EVENT_MOUSE_BUTTON_UP;
+  ui.processEvent(click);
+  assert(near(opacity(), 0));
+  ui.update(HintDelaySeconds + HintFadeSeconds);
+  assert(near(opacity(), 1));
+  SDL_Event lost{};
+  lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+  ui.processEvent(lost);
+  assert(near(opacity(), 0));
+  ui.processEvent(motion);
+  assert(near(opacity(), 0));
+  ui.update(HintDelaySeconds + HintFadeSeconds);
+  assert(near(opacity(), 1));
+}
 int main() {
+  hintTests();
+  hintAnimationTests();
   checkboxTests();
   jsonLoadingTests();
   poolTests();
@@ -1570,6 +1931,8 @@ int main() {
   textboxTests();
   pointerTextSelectionTest();
   comboIndicatorTests();
+  comboSpriteIndicatorSizingTests();
+  comboPopupSkinTests();
   comboPopupTests();
   buttonIconTests();
   disabledButtonTests();

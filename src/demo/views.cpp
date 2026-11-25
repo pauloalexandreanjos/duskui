@@ -508,6 +508,8 @@ DemoViews buildViews(UIContext &ui, const JsonDocument &resources,
             Placement{80, 140, 380, 44, Alignment::Start, Alignment::Start,
                       true, true},
             Layer::Inner, "control", "", "");
+    b.check(ui.addHint(b.result.inputs.at("main_input"),
+                       "Type a message here"), "input hint");
   }
   if (scenario == 4) {
     b.combo(menuRoot, "main_combo",
@@ -520,6 +522,8 @@ DemoViews buildViews(UIContext &ui, const JsonDocument &resources,
                Placement{350, 220, 32, 32, Alignment::Start, Alignment::Start,
                          true, true},
                Layer::Inner, "basic");
+    b.check(ui.addHint(b.result.checkboxes.at("main_checkbox"),
+                       "Click to toggle the checkbox"), "checkbox hint");
     b.label(menuRoot, "checkbox_status", "Checkbox: unchecked",
             Placement{395, 220, 280, 32, Alignment::Start, Alignment::Start,
                       true, true},

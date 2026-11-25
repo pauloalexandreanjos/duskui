@@ -40,6 +40,13 @@ Color grayscale(Color color) {
   float gray = (color.red() + color.green() + color.blue()) / 3.f;
   return {gray, gray, gray, color.alpha()};
 }
+Rect resourceSource(const Resource &resource) {
+  if (resource.sprite != INVALID_SPRITE_ID) {
+    if (const auto *frame = resource.spriteState.currentFrame())
+      return frame->source;
+  }
+  return resource.source;
+}
 bool sameColor(Color a, Color b) {
   return a.red() == b.red() && a.green() == b.green() && a.blue() == b.blue() &&
          a.alpha() == b.alpha();
@@ -123,6 +130,8 @@ bool UIContext::changeView(ViewId id) {
   setResizeCursor(std::nullopt);
   setFocus({}, lastWindow_);
   active_ = id;
+  mouseInside_ = false;
+  resetHint();
   hovered_ = {};
   captured_ = {};
   resizing_ = {};
@@ -136,6 +145,8 @@ bool UIContext::setViewEnabled(ViewId id, bool enabled) {
     return false;
   v->enabled = enabled;
   if (!enabled && id == active_) {
+    mouseInside_ = false;
+    resetHint();
     closeCombo();
     setResizeCursor(std::nullopt);
     setFocus({}, lastWindow_);
@@ -159,6 +170,8 @@ bool UIContext::destroyView(ViewId id) {
     closeCombo();
     setResizeCursor(std::nullopt);
     setFocus({}, lastWindow_);
+    mouseInside_ = false;
+    resetHint();
   }
   ContainerId root = v->rootContainer;
   containers_.tryGet(root)->owner = {};
@@ -494,6 +507,8 @@ void UIContext::captureFollowParentBaseline(ContainerId id) {
   child->followParentBaseValid = true;
 }
 void UIContext::clearInteraction(ElementId id) {
+  if (id.valid() && attached(hintTarget_) == id)
+    resetHint();
   if (auto *combo = combos_.tryGet(openCombo_); combo && combo->placement == id)
     closeCombo();
   if (hovered_ == id)
@@ -535,8 +550,13 @@ void UIContext::clearSubtreeInteraction(ElementId ancestor) {
   }
   if (belongs(focused_))
     setFocus({}, lastWindow_);
+  if (belongs(attached(hintTarget_)))
+    resetHint();
 }
 void UIContext::destroyComponent(ComponentRef r) {
+  if (hintTarget_ == r)
+    resetHint();
+  std::erase_if(hints_, [&](const Hint &hint) { return hint.component == r; });
   switch (r.type) {
   case ComponentType::Container:
     destroyContainer({r.index, r.generation});
@@ -606,6 +626,9 @@ bool UIContext::destroyContainer(ContainerId id) {
     remove(e);
     c = containers_.tryGet(id);
   }
+  std::erase_if(hints_, [&](const Hint &hint) {
+    return hint.component == componentRef(ComponentType::Container, id);
+  });
   containers_.destroy(id);
   markLayout();
   return true;
@@ -808,6 +831,28 @@ bool UIContext::setButtonIcon(ButtonId id, ResourceId icon) {
   staticTextPending_ = true;
   dirty_ |= Visual;
   return true;
+}
+bool UIContext::addHint(ComponentRef component, std::string text) {
+  if (!valid(component)) return false;
+  auto it = std::find_if(hints_.begin(), hints_.end(), [&](const Hint &hint) {
+    return hint.component == component;
+  });
+  if (it != hints_.end() && it->text != text && hintTarget_ == component)
+    resetHint();
+  if (text.empty()) {
+    if (it != hints_.end()) hints_.erase(it);
+  } else if (it == hints_.end()) {
+    hints_.push_back({component, std::move(text)});
+  } else if (it->text != text) {
+    it->text = std::move(text);
+    it->texture = INVALID_TEXT;
+  }
+  dirty_ |= Visual;
+  return true;
+}
+bool UIContext::addHint(ElementId id, std::string text) {
+  auto *element = elements_.tryGet(id);
+  return element && addHint(element->component, std::move(text));
 }
 bool UIContext::setCheckboxChecked(CheckboxId id, bool checked) {
   auto *checkbox = checkboxes_.tryGet(id);
@@ -1132,21 +1177,38 @@ void UIContext::update(float deltaSeconds) {
           const auto *button = buttons_.tryGet(buttons_.handleAt(j));
           if (button && button->icon == id) { dirty_ |= Visual; break; }
         }
+        for (size_t j = 0; j < combos_.slots(); ++j) {
+          const auto *combo = combos_.tryGet(combos_.handleAt(j));
+          const auto *style = combo ? styles_.tryGet(combo->style) : nullptr;
+          if (style && style->comboIndicatorResource == id) {
+            dirty_ |= Visual;
+            break;
+          }
+        }
       }
     }
   }
-  if (!(dirty_ & Layout))
-    return;
-  auto *v = views_.tryGet(active_);
-  if (v && v->enabled)
-    layoutContainer(v->rootContainer, viewport(viewportW_, viewportH_),
-                    viewport(viewportW_, viewportH_), 0);
-  dirty_ &= ~Layout;
-  measureDirty_ = false;
-  ++layoutPasses_;
+  if (dirty_ & Layout) {
+    auto *v = views_.tryGet(active_);
+    if (v && v->enabled)
+      layoutContainer(v->rootContainer, viewport(viewportW_, viewportH_),
+                      viewport(viewportW_, viewportH_), 0);
+    dirty_ &= ~Layout;
+    measureDirty_ = false;
+    ++layoutPasses_;
+  }
+  updateHint(deltaSeconds);
 }
 void UIContext::prepareStaticText(Renderer &renderer, Window &window,
                                   FontId font) {
+  update();
+  if (auto *hint = currentHint(); hint && font != INVALID_FONT &&
+      (hint->texture == INVALID_TEXT || hint->font != font)) {
+    hint->texture = renderer.texts().createText(window, hint->text,
+                                                 Color::white(), font);
+    hint->font = font;
+    dirty_ |= Visual;
+  }
   if (!staticTextPending_)
     return;
   staticTextPending_ = false;
@@ -1327,7 +1389,13 @@ void UIContext::emitComboPopup() {
       backgroundColor = style ? style->focused : Color(.25f, .30f, .40f, 1);
     else
       backgroundColor = style ? style->normal : Color(.22f, .22f, .27f, 1);
-    commands_.push_back(backgroundCommand(style, r, backgroundColor));
+    // The skin belongs to the closed control. Popup options use solid state
+    // colors so a sprite or nine-slice is not repeated on every row.
+    Command background;
+    background.type = CommandType::DrawRect;
+    background.rect = r;
+    background.color = backgroundColor;
+    commands_.push_back(background);
     if (combo->items[option].empty())
       continue;
     Command text;
@@ -1539,11 +1607,7 @@ void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
       if (buttonIcon.valid()) {
         const auto *resource = resources_.tryGet(buttonIcon);
         if (resource) {
-          Rect source = resource->source;
-          if (resource->sprite != INVALID_SPRITE_ID) {
-            if (const auto *frame = resource->spriteState.currentFrame())
-              source = frame->source;
-          }
+          const Rect source = resourceSource(*resource);
           const float availableW = std::max(0.f, r.w - 8.f);
           const float availableH = std::max(0.f, r.h - 8.f);
           const float sourceW = source.w > 0 && source.h > 0 ? source.w : 1.f;
@@ -1562,19 +1626,32 @@ void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
         }
         continue;
       }
-      const float indicatorSize =
-          std::min({12.f, std::max(0.f, r.w - 8.f),
-                    std::max(0.f, r.h - 8.f)});
+      const float indicatorSpace =
+          std::min(std::max(0.f, r.w - 8.f), std::max(0.f, r.h - 8.f));
       const bool solidCombo = ref.type == ComponentType::Combo &&
                               (!s || s->backgroundType == BackgroundType::SolidColor);
       const bool spriteCombo = ref.type == ComponentType::Combo && s &&
                                (s->backgroundType == BackgroundType::Texture ||
                                 s->backgroundType == BackgroundType::NineSlice) &&
                                s->comboIndicatorResource.valid();
-      const bool hasIndicator = indicatorSize >= 4 && (solidCombo || spriteCombo);
-      Rect indicator{r.x + r.w - indicatorSize - 4.f,
-                     r.y + (r.h - indicatorSize) * .5f,
-                     indicatorSize, indicatorSize};
+      float indicatorWidth = std::min(12.f, indicatorSpace);
+      float indicatorHeight = indicatorWidth;
+      if (spriteCombo) {
+        if (const auto *resource = resources_.tryGet(s->comboIndicatorResource)) {
+          const Rect source = resourceSource(*resource);
+          if (source.w > 0 && source.h > 0) {
+            // Sprite frames can include transparent padding. Fit the complete
+            // frame to the control instead of shrinking it to a 12-pixel icon.
+            const float scale = indicatorSpace / std::max(source.w, source.h);
+            indicatorWidth = source.w * scale;
+            indicatorHeight = source.h * scale;
+          }
+        }
+      }
+      const bool hasIndicator = indicatorSpace >= 4 && (solidCombo || spriteCombo);
+      Rect indicator{r.x + r.w - indicatorWidth - 4.f,
+                     r.y + (r.h - indicatorHeight) * .5f,
+                     indicatorWidth, indicatorHeight};
       if (!value.empty() || ref.type == ComponentType::Input ||
           ref.type == ComponentType::Textbox) {
         Command t;
@@ -1609,9 +1686,10 @@ void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
           t.cursor = p->cursor;
           t.anchor = p->anchor;
           t.placeholder = p->text.empty() && p->composition.empty();
-          if (t.placeholder)
+          if (t.placeholder) {
             t.text = p->placeholder;
-          else {
+            t.color = Color(.8f, .8f, .8f, 1.f);
+          } else {
             t.text = p->text;
             if (!p->composition.empty())
               t.text.insert(std::min(p->cursor, t.text.size()), p->composition);
@@ -1678,6 +1756,15 @@ void UIContext::buildRenderCommands() {
     emitContainer(v->rootContainer, viewport(viewportW_, viewportH_), 0);
   if (v && v->enabled)
     emitComboPopup();
+  if (auto *hint = currentHint(); hint && hintOpacity_ > 0) {
+    Command command;
+    command.type = CommandType::DrawHint;
+    command.rect = {lastMouseX_, lastMouseY_, 0, 0};
+    command.text = hint->text;
+    command.textTexture = hint->texture;
+    command.color = Color(1, 1, 1, hintOpacity_);
+    commands_.push_back(std::move(command));
+  }
   dirty_ &= ~Visual;
   commandsBuilt_ = true;
 }
@@ -1747,9 +1834,11 @@ void drawNine(Renderer &renderer, Target &target, TextureManager &textures,
       Rect source{sx[x], sy[y], sx[x + 1] - sx[x], sy[y + 1] - sy[y]};
       Rect destination{dx[x], dy[y], dx[x + 1] - dx[x], dy[y + 1] - dy[y]};
       if (grayscale)
-        renderer.drawBlackAndWhite(target, *tex, source, destination);
+        renderer.drawBlackAndWhite(target, *tex, source, destination,
+                                   SamplerMode::Nearest);
       else
-        renderer.drawTexture(target, *tex, source, destination);
+        renderer.drawTexture(target, *tex, source, destination,
+                             SamplerMode::Nearest);
     }
   }
 }
@@ -1831,6 +1920,33 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
     }
     if (current.w <= 0 || current.h <= 0)
       continue;
+    if (c.type == CommandType::DrawHint) {
+      if (c.textTexture == INVALID_TEXT) continue;
+      try {
+        auto &texture = renderer.texts().accessText(c.textTexture);
+        const float textWidth = float(texture.getWidth());
+        const float textHeight = float(texture.getHeight());
+        const float paddingX = 8.f * scaleX, paddingY = 5.f * scaleY;
+        const float w = std::min(float(target.width()), textWidth + 2 * paddingX);
+        const float h = std::min(float(target.height()), textHeight + 2 * paddingY);
+        float x = c.rect.x * scaleX + 14.f * scaleX;
+        float y = c.rect.y * scaleY + 18.f * scaleY;
+        if (x + w > target.width()) x = c.rect.x * scaleX - w - 8.f * scaleX;
+        if (y + h > target.height()) y = c.rect.y * scaleY - h - 8.f * scaleY;
+        x = std::clamp(x, 0.f, std::max(0.f, float(target.width()) - w));
+        y = std::clamp(y, 0.f, std::max(0.f, float(target.height()) - h));
+        if (w <= 0 || h <= 0) continue;
+        target.scissor(Rect{x, y, w, h});
+        renderer.drawRect(target, {x, y, w, h},
+                          Color(.08f, .09f, .12f, .7f * c.color.alpha()));
+        renderer.drawText(target, texture, {0, 0, textWidth, textHeight},
+                          {x + paddingX, y + paddingY, textWidth, textHeight},
+                          c.color);
+        target.scissor(scale(current));
+      } catch (...) {
+      }
+      continue;
+    }
     if (c.type == CommandType::DrawRect) {
       renderer.drawRect(target, scale(c.rect), c.color);
       continue;
@@ -2035,7 +2151,8 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
     if (res->sprite != INVALID_SPRITE_ID && !c.grayscale) {
       try {
         const Sprite &sprite = renderer.sprites().access(res->sprite);
-        renderer.drawSprite(target, sprite, res->spriteState, scale(c.rect));
+        renderer.drawSprite(target, sprite, res->spriteState, scale(c.rect),
+                            SamplerMode::Nearest);
       } catch (...) {
       }
       continue;
@@ -2049,9 +2166,11 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
       if (src.w <= 0 || src.h <= 0)
         src = {0, 0, float(tex.getWidth()), float(tex.getHeight())};
       if (c.grayscale)
-        renderer.drawBlackAndWhite(target, tex, src, scale(c.rect));
+        renderer.drawBlackAndWhite(target, tex, src, scale(c.rect),
+                                   SamplerMode::Nearest);
       else
-        renderer.drawTexture(target, tex, src, scale(c.rect));
+        renderer.drawTexture(target, tex, src, scale(c.rect),
+                             SamplerMode::Nearest);
     } catch (...) {
     }
   }
@@ -2139,6 +2258,81 @@ ElementId UIContext::hitContainer(ContainerId id, float x, float y,
   if (auto e = check(Layer::Inner); e.valid())
     return e;
   return {};
+}
+ElementId UIContext::hintHitContainer(ContainerId id, float x, float y,
+                                      Rect inherited, int depth) const {
+  if (depth > 128 || !inside(inherited, x, y)) return {};
+  auto *container = containers_.tryGet(id);
+  if (!container) return {};
+  auto check = [&](Layer layer) -> ElementId {
+    Rect clip = layer == Layer::Inner ? intersect(inherited, container->content)
+                                     : inherited;
+    if (!inside(clip, x, y)) return {};
+    const auto count = layer == Layer::Inner ? container->innerCount : container->outerCount;
+    for (size_t i = count; i > 0; --i) {
+      ElementId id = layer == Layer::Inner ? container->innerElements[i - 1]
+                                           : container->outerElements[i - 1];
+      auto *element = elements_.tryGet(id);
+      if (!element || !element->placement.visible || !element->placement.enabled)
+        continue;
+      if (element->component.type == ComponentType::Container) {
+        ContainerId child{element->component.index, element->component.generation};
+        auto hit = hintHitContainer(child, x, y, clip, depth + 1);
+        if (hit.valid()) return hit;
+        auto *nested = containers_.tryGet(child);
+        bool hasHint = std::any_of(hints_.begin(), hints_.end(), [&](const Hint &hint) {
+          return hint.component == element->component;
+        });
+        if (nested && (nested->hitBackground || hasHint) && inside(element->rect, x, y))
+          return id;
+      } else if (inside(element->rect, x, y)) {
+        return id;
+      }
+    }
+    return {};
+  };
+  if (auto hit = check(Layer::Outer); hit.valid()) return hit;
+  return check(Layer::Inner);
+}
+UIContext::Hint *UIContext::currentHint() {
+  if (!mouseInside_ || captured_.valid() || resizing_.valid() || dragging_.valid() ||
+      comboOptionAt(lastMouseX_, lastMouseY_)) return nullptr;
+  auto *view = views_.tryGet(active_);
+  if (!view || !view->enabled) return nullptr;
+  auto id = hintHitContainer(view->rootContainer, lastMouseX_, lastMouseY_,
+                             viewport(viewportW_, viewportH_), 0);
+  auto *element = elements_.tryGet(id);
+  ComponentRef component = element ? element->component
+      : componentRef(ComponentType::Container, view->rootContainer);
+  if (!element && !inside(viewport(viewportW_, viewportH_), lastMouseX_, lastMouseY_))
+    return nullptr;
+  auto it = std::find_if(hints_.begin(), hints_.end(), [&](const Hint &hint) {
+    return hint.component == component;
+  });
+  return it == hints_.end() ? nullptr : &*it;
+}
+void UIContext::resetHint() {
+  hintTarget_ = {};
+  hintElapsed_ = hintOpacity_ = 0;
+  dirty_ |= Visual;
+}
+void UIContext::updateHint(float deltaSeconds) {
+  const auto *hint = currentHint();
+  const auto target = hint ? hint->component : ComponentRef{};
+  if (target != hintTarget_) {
+    resetHint();
+    hintTarget_ = target;
+  }
+  if (!hint || !std::isfinite(deltaSeconds) || deltaSeconds <= 0)
+    return;
+  const float duration = HintDelaySeconds + HintFadeSeconds;
+  hintElapsed_ = std::min(duration, hintElapsed_ + std::min(duration, deltaSeconds));
+  const float opacity = hintElapsed_ >= duration ? 1.f : std::clamp(
+      (hintElapsed_ - HintDelaySeconds) / HintFadeSeconds, 0.f, 1.f);
+  if (hintOpacity_ != opacity) {
+    hintOpacity_ = opacity;
+    dirty_ |= Visual;
+  }
 }
 ElementId UIContext::hitTest(float x, float y) {
   update();
@@ -2337,13 +2531,19 @@ size_t moveLine(std::string_view text, size_t cursor, int direction) {
 bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
   if (window)
     lastWindow_ = window;
-  if (ev.type == SDL_EVENT_WINDOW_MOUSE_LEAVE && !resizing_.valid()) {
-    setResizeCursor(std::nullopt);
+  if (ev.type == SDL_EVENT_WINDOW_MOUSE_LEAVE ||
+      ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+    mouseInside_ = false;
+    resetHint();
+    dirty_ |= Visual;
+    if (!resizing_.valid()) setResizeCursor(std::nullopt);
     return false;
   }
   if (ev.type == SDL_EVENT_MOUSE_MOTION) {
     lastMouseX_ = ev.motion.x;
     lastMouseY_ = ev.motion.y;
+    mouseInside_ = true;
+    if (!hints_.empty()) dirty_ |= Visual;
     if (resizing_.valid()) {
       auto *c = containers_.tryGet(resizing_);
       if (c) {
@@ -2505,6 +2705,7 @@ bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
   }
   if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
       ev.button.button == SDL_BUTTON_LEFT) {
+    resetHint();
     lastMouseX_ = ev.button.x;
     lastMouseY_ = ev.button.y;
     update();
