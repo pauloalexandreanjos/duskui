@@ -48,11 +48,21 @@
         "font": "myfont22",
         "slice": [16, 16, 16, 16],
         "sprite": "skin",
+        "states": {
+          "hover": {"type": "hsv", "hueShift": 120},
+          "pressed": {"type": "hsv", "brightness": 1.2},
+          "disabled": {"type": "hsv", "saturation": 0}
+        },
         "type": "nine_slice"
       },
       "spriteButton": {
         "font": "myfont22",
         "sprite": "skin",
+        "states": {
+          "hover": {"type": "hsv", "saturation": 1.25},
+          "pressed": "gameplay",
+          "disabled": {"type": "hsv", "saturation": 0}
+        },
         "textColor": [1, 1, 1, 1],
         "type": "sprite"
       }

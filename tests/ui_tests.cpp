@@ -27,6 +27,16 @@ static void rendererIntegrationTest() {
   const bool bgra = format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
   auto &renderer = gpu.renderer();
   auto &textures = renderer.textures();
+  const auto fontPath = (root / "external/duskgpu/assets/AvQest.ttf").string();
+  const auto defaultFont = renderer.texts().loadFont("ui-default", fontPath, 16);
+  const auto chatFont = renderer.texts().loadFont("ui-chat", fontPath, 14);
+  assert(defaultFont != INVALID_FONT && chatFont != INVALID_FONT);
+  assert(renderer.texts().createAtlas(defaultFont));
+  const auto defaultMetrics = renderer.measureTextGlyphs("MM");
+  const auto chatAtlas = renderer.texts().createAtlas("ui-chat", chatFont);
+  assert(chatAtlas != INVALID_FONT_ATLAS);
+  assert(renderer.measureTextGlyphsFromAtlas(chatAtlas, "MM").w < defaultMetrics.w);
+  assert(near(renderer.measureTextGlyphs("MM").w, defaultMetrics.w));
   const auto base = std::filesystem::temp_directory_path() /
       ("duskui-renderer-" + std::to_string(SDL_GetTicksNS()));
   const auto bitmapPath = base.string() + ".bmp";
@@ -54,10 +64,32 @@ static void rendererIntegrationTest() {
   UIContext ui;
   ui.setViewport(64, 64);
   const auto parent = ui.rootContainer(ui.createView("renderer integration"));
+  const auto nativeLabel = ui.createLabel("M");
+  assert(ui.setLabelFontAtlas(nativeLabel, chatAtlas));
+  assert(ui.addLabel(parent, nativeLabel, Layer::Inner, {32, 8, 32, 16}));
+  ui.prepareStaticText(renderer, gpu.getDevice().getWindow(gpu.windowId()), defaultFont);
+  assert(ui.label(nativeLabel)->rasterizedText == INVALID_TEXT);
   const auto animated = ui.createSpriteResource(renderer.sprites().access(sprite), "idle");
   const auto plain = ui.createResource(textureId, {0, 0, 2, 1});
   assert(ui.addImage(parent, ui.createImage(animated), Layer::Inner, {0, 0, 8, 8}));
   assert(ui.addImage(parent, ui.createImage(plain), Layer::Inner, {8, 0, 8, 8}));
+  const auto smooth = ui.createImage(plain);
+  assert(ui.image(smooth)->sampler == SamplerMode::Linear);
+  assert(!ui.setImageSampler({}, SamplerMode::Linear));
+  assert(!ui.setImageSampler(smooth, static_cast<SamplerMode>(999)));
+  assert(ui.addImage(parent, smooth, Layer::Inner, {16, 0, 8, 8}));
+  ui.update();
+  ui.buildRenderCommands();
+  const auto layoutPasses = ui.layoutPasses();
+  assert(ui.setImageSampler(smooth, SamplerMode::Nearest));
+  ui.buildRenderCommands();
+  assert(ui.layoutPasses() == layoutPasses);
+  bool nearestCommand = false;
+  for (const auto &command : ui.commands())
+    if (command.type == CommandType::DrawSprite && command.rect.x == 16 &&
+        command.rect.y == 0)
+      nearestCommand = command.sampler == SamplerMode::Nearest;
+  assert(nearestCommand);
   for (const auto &[resource, x] :
        {std::pair{plain, 0.f}, std::pair{animated, 16.f}}) {
     const auto button = ui.createButton("");
@@ -70,7 +102,47 @@ static void rendererIntegrationTest() {
   nine.nineSlice = {plain, 1, 1, 0, 0, 4, 4, 0, 0};
   const auto image = ui.createImage(plain);
   assert(ui.setImageStyle(image, ui.createStyle(nine)));
+  assert(ui.setImageSampler(image, SamplerMode::Nearest));
   assert(ui.addImage(parent, image, Layer::Inner, {32, 0, 8, 8}));
+  // Filtered artwork must preserve alpha, nine-slice patches, and linear
+  // sampling, then restore the host application's sampler selection.
+  const auto filterPath = base.string() + "-filter.bmp";
+  surface = SDL_CreateSurface(3, 3, SDL_PIXELFORMAT_RGBA32);
+  assert(surface);
+  for (int y = 0; y < 3; ++y)
+    for (int x = 0; x < 3; ++x)
+      assert(SDL_WriteSurfacePixel(surface, x, y, 128, 64, 32, 128));
+  assert(SDL_SaveBMP(surface, filterPath.c_str()));
+  SDL_DestroySurface(surface);
+  textures.load("hsv-integration", filterPath);
+  assert(textures.execute());
+  std::filesystem::remove(filterPath);
+  const auto filterResource = ui.createResource(textures.getId("hsv-integration"),
+                                                {0, 0, 3, 3});
+  const std::array filters{HSVFilter{120, 1, 1}, HSVFilter{0, 1, 1.2f},
+                           HSVFilter{0, 0, 1}, HSVFilter{}};
+  for (const auto type : {BackgroundType::Texture, BackgroundType::NineSlice}) {
+    for (size_t i = 0; i < filters.size(); ++i) {
+      Style filtered;
+      filtered.backgroundType = type;
+      filtered.resource = filterResource;
+      filtered.nineSlice = {filterResource, 1, 1, 1, 1, 4, 4, 2, 2};
+      filtered.disabledHSV = filters[i];
+      const auto button = ui.createButton("");
+      assert(ui.setButtonStyle(button, ui.createStyle(filtered)));
+      assert(ui.setButtonEnabled(button, false));
+      assert(ui.addButton(parent, button, Layer::Inner,
+          {float(i * 16), type == BackgroundType::Texture ? 40.f : 48.f, 16, 8}));
+    }
+  }
+  Style animatedFilter;
+  animatedFilter.backgroundType = BackgroundType::Texture;
+  animatedFilter.resource = animated;
+  animatedFilter.disabledHSV = HSVFilter{120, 1, 1};
+  const auto animatedButton = ui.createButton("");
+  assert(ui.setButtonStyle(animatedButton, ui.createStyle(animatedFilter)));
+  assert(ui.setButtonEnabled(animatedButton, false));
+  assert(ui.addButton(parent, animatedButton, Layer::Inner, {48, 0, 8, 8}));
   ui.update(.1f); // Both sprite draws must use the second animation frame.
   ui.buildRenderCommands();
 
@@ -105,6 +177,9 @@ static void rendererIntegrationTest() {
     renderer.drawText(target, texture, {0, 0, 2, 1}, {8, 32, 8, 8});
     renderer.drawText(target, texture, {0, 0, 2, 1}, {16, 32, 8, 8},
                       Color(1, 1, 1, 0));
+    // The UI must match a direct, unscaled draw from the selected atlas exactly.
+    renderer.drawTextGlyphsFromAtlas(frame, target, chatAtlas, "M", 32, 24,
+                                     Rect{32, 24, 32, 16});
     target.endPass();
     auto *copy = SDL_BeginGPUCopyPass(commands);
     assert(copy);
@@ -121,26 +196,59 @@ static void rendererIntegrationTest() {
     const auto *pixels = static_cast<const Uint8 *>(
         SDL_MapGPUTransferBuffer(device, download, false));
     assert(pixels);
+    bool visibleGlyph = false;
+    for (int y = 0; y < 16; ++y)
+      for (int x = 32; x < 64; ++x) {
+        visibleGlyph |= pixels[((8 + y) * 64 + x) * 4 + 3] != 0;
+        for (int c = 0; c < 4; ++c)
+          assert(std::abs(int(pixels[((8 + y) * 64 + x) * 4 + c]) -
+                          int(pixels[((24 + y) * 64 + x) * 4 + c])) <= 1);
+      }
+    assert(visibleGlyph);
     auto expect = [&](int x, int y, Color color) {
       const float rgba[] = {color.red(), color.green(), color.blue(), color.alpha()};
       for (int channel = 0; channel < 4; ++channel) {
         const int stored = bgra && channel != 3 ? 2 - channel : channel;
+        if (std::abs(pixels[(y * 64 + x) * 4 + stored] -
+                     std::round(rgba[channel] * 255)) > 2)
+          std::cerr << "Pixel (" << x << ", " << y << ") channel " << channel
+                    << ": got " << int(pixels[(y * 64 + x) * 4 + stored])
+                    << ", expected " << std::round(rgba[channel] * 255) << '\n';
         assert(std::abs(pixels[(y * 64 + x) * 4 + stored] -
                         std::round(rgba[channel] * 255)) <= 2);
       }
     };
-    expect(3, 3, Color(0, 0, 1)); // Animated sprite source rectangle.
-    expect(11, 3, Color(1, 0, 0)); // Nearest sampling at the red/blue edge.
-    expect(12, 3, Color(0, 0, 1));
-    expect(7, 15, Color::white()); // Disabled texture icon, nearest grayscale.
-    expect(23, 15, Color::white()); // Disabled animated sprite icon.
-    expect(35, 3, Color(1, 0, 0)); // Nine-slice borders retain nearest sampling.
+    expect(5, 3, Color(0, 0, 1)); // Animated sprite source rectangle.
+    expect(11, 3, Color(.625f, 0, .375f)); // Linear interpolation by default.
+    expect(12, 3, Color(.375f, 0, .625f));
+    expect(19, 3, Color(1, 0, 0)); // Explicit per-image nearest override.
+    expect(20, 3, Color(0, 0, 1));
+    expect(7, 15, Color(.625f, .625f, .625f)); // Disabled icon blends before grayscale.
+    expect(23, 15, Color(.9375f, .9375f, .9375f)); // Disabled animated sprite icon.
+    expect(35, 3, Color(1, 0, 0)); // Nine-slice images honor the nearest override.
     expect(36, 3, Color(0, 0, 1));
     expect(0, 35, Color(.25f, 0, 0, .5f)); // Tint RGB and alpha blend together.
     expect(7, 35, Color(0, 0, .5f, .5f));
     expect(8, 35, Color(1, 0, 0)); // Untinted drawing remains unaffected.
     expect(15, 35, Color(0, 0, 1));
     expect(16, 35, Color(0, 0, 0, 0));
+    expect(53, 3, Color(1, 0, 0)); // Current animated blue frame shifted by 120°.
+    const float alpha = 128.f / 255;
+    const std::array filteredColors{
+        Color(32.f / 255, 128.f / 255, 64.f / 255, alpha),
+        Color(128.f / 255 * 1.2f, 64.f / 255 * 1.2f, 32.f / 255 * 1.2f, alpha),
+        Color(128.f / 255, 128.f / 255, 128.f / 255, alpha),
+        Color(128.f / 255, 64.f / 255, 32.f / 255, alpha)};
+    for (int y : {40, 48})
+      for (size_t i = 0; i < filteredColors.size(); ++i) {
+        const auto c = filteredColors[i];
+        const Color blended(c.red() * alpha, c.green() * alpha,
+                             c.blue() * alpha, alpha);
+        // Include corners, edges, and center so every nine-slice patch is read.
+        for (int dy : {0, 4, 7})
+          for (int dx : {0, 8, 15})
+            expect(int(i * 16) + dx, y + dy, blended);
+      }
     SDL_UnmapGPUTransferBuffer(device, download);
   }
   SDL_ReleaseGPUTransferBuffer(device, download);
@@ -179,6 +287,14 @@ static void jsonLoadingTests() {
       "states":{"hover":[0.3,0.4,0.5,1]}}}}})");
   assert(valid && valid.document.styles.size() == 2);
   assert(valid.document.styles.at("button").contains("button"));
+  assert(load(R"({"styles":{"button":{"icon":{"type":"none",
+    "iconColors":{"hover":[1,0.78,0.2,1],"pressed":[0.5,0.5,0.5,1]}}}}})"));
+  assert(!load(R"({"styles":{"container":{"bad":{"type":"none",
+    "iconColors":{"normal":[1,1,1,1]}}}}})"));
+  assert(!load(R"({"styles":{"button":{"bad":{"type":"none",
+    "iconColors":{"hovre":[1,1,1,1]}}}}})"));
+  assert(!load(R"({"styles":{"button":{"bad":{"type":"none",
+    "iconColors":{"hover":[2,1,1,1]}}}}})"));
   assert(load("{}"));
   assert(!load("{ invalid"));
   assert(!load(R"({"views":[]})"));
@@ -211,6 +327,73 @@ static void jsonLoadingTests() {
   fs::remove(path);
   UIContext missing;
   assert(!loadUIJson(missing, path));
+}
+static void hsvJsonLoadingTests() {
+  GraphicsContext gpu;
+  const auto root = std::filesystem::path(DUSKUI_TEST_ASSET_ROOT);
+  if (!gpu.init(64, 64, root / "external/duskgpu/shaders")) return;
+  const auto path = std::filesystem::temp_directory_path() /
+      ("duskui-hsv-" + std::to_string(SDL_GetTicksNS()) + ".json");
+  size_t serial = 0;
+  auto load = [&](UIContext &ui, const std::string &style,
+                  std::string_view category = "button") {
+    {
+      std::ofstream file(path);
+      file << R"({"sprites":{"skin":{"definition":"window_skin.json","animation":"idle"},
+          "gameplay":{"definition":"gameplay_image.json","animation":"idle"}},"styles":{")"
+           << category << R"(":{"filtered":)" << style << "}}}";
+    }
+    return loadUIJson(ui, path, {.renderer = &gpu.renderer(),
+        .spriteDirectory = DUSKUI_TEST_SPRITE_ROOT,
+        .resourcePrefix = "hsv-test-" + std::to_string(++serial) + "-"});
+  };
+  for (const auto *type : {"sprite", "nine_slice"}) {
+    std::string source = std::string(R"({"type":")") + type + R"(","sprite":"skin",
+      "states":{"hover":{"type":"hsv","hueShift":-480,"saturation":0.4,"brightness":1.2},
+      "pressed":"gameplay","focused":{"type":"hsv"},"disabled":{"type":"hsv","saturation":0}})";
+    if (std::string_view(type) == "nine_slice")
+      source += R"(,"slice":[8,8,8,8],"dest":[4,4,4,4])";
+    source += "}";
+    detail::JsonValue parsed;
+    detail::JsonParser parser(source);
+    assert(parser.parse(parsed));
+    UIContext ui;
+    auto loaded = load(ui, detail::serializeJson(parsed));
+    assert(loaded);
+    const auto *style = ui.style(loaded.document.styles.at("button").at("filtered"));
+    assert(style && style->hoverHSV && style->focusedHSV && style->disabledHSV);
+    assert(near(style->hoverHSV->hueShift, -480) &&
+           near(style->hoverHSV->saturation, .4f) &&
+           near(style->hoverHSV->brightness, 1.2f));
+    assert(near(style->focusedHSV->hueShift, 0) &&
+           near(style->focusedHSV->saturation, 1) &&
+           near(style->focusedHSV->brightness, 1));
+    assert(near(style->disabledHSV->saturation, 0));
+    assert(!style->hoverResource.valid() && !style->pressedHSV);
+    assert(style->pressedResource == loaded.document.resources.at("gameplay"));
+  }
+  for (const auto *invalid : {
+       R"({"type":"rgb"})", R"({"hueShift":120})",
+       R"({"type":"hsv","hueShift":"120"})", R"({"type":"hsv","hueShift":true})",
+       R"({"type":"hsv","hueShift":1e40})", R"({"type":"hsv","saturation":-1})",
+       R"({"type":"hsv","brightness":-1})", R"({"type":"hsv","brightness":null})",
+       R"({"type":"hsv","value":1.2})", R"({"type":"hsv","sprite":"skin"})",
+       "[]", "12", "null"}) {
+    UIContext ui;
+    const auto loaded = load(ui, std::string(
+        R"({"type":"sprite","sprite":"skin","states":{"hover":)") + invalid + "}}");
+    // The error must come from state validation, not malformed fixture JSON.
+    assert(!loaded && loaded.error.find(".states.hover") != std::string::npos);
+  }
+  for (const auto *category : {"button", "combo"}) {
+    UIContext ui;
+    assert(!load(ui, R"({"type":"solid","color":[0,0,0,1],
+      "states":{"hover":{"type":"hsv"}}})", category));
+  }
+  UIContext ui;
+  assert(!load(ui, R"({"type":"sprite","sprite":"skin",
+    "states":{"hover":{"type":"hsv"}}})", "combo"));
+  std::filesystem::remove(path);
 }
 static void demoJsonLoadingTest() {
   GraphicsContext gpu;
@@ -983,6 +1166,59 @@ static void systemCursorIntegrationTest() {
       move.motion.y = 100;
       assert(ui.processEvent(move, window));
       assert(SDL_GetCursor() && SDL_GetCursor() != SDL_GetDefaultCursor());
+      auto *resizeCursor = SDL_GetCursor();
+      auto unrelated = ui.createContainer(80, 80);
+      assert(ui.addInnerContainer(ui.rootContainer(view), unrelated,
+                                  {200, 60, 80, 80}));
+      const auto unrelatedElement = ui.container(unrelated)->placement;
+      // Per-frame updates to other controls must not undo resize hover.
+      assert(ui.setVisible(unrelatedElement, false));
+      assert(SDL_GetCursor() == resizeCursor);
+      assert(ui.setEnabled(unrelatedElement, false));
+      assert(ui.setResizable(unrelated, true));
+      assert(ui.setResizable(unrelated, false));
+      for (int frame = 0; frame < 3; ++frame) {
+        assert(ui.setVisible(unrelatedElement, false));
+        assert(ui.setEnabled(unrelatedElement, false));
+        ui.update();
+        assert(SDL_GetCursor() == resizeCursor);
+      }
+      const auto panelElement = ui.container(panel)->placement;
+      assert(ui.setVisible(panelElement, false));
+      assert(SDL_GetCursor() == SDL_GetDefaultCursor());
+      assert(ui.setVisible(panelElement, true));
+      assert(SDL_GetCursor() == resizeCursor);
+      assert(ui.setEnabled(panelElement, false));
+      assert(SDL_GetCursor() == SDL_GetDefaultCursor());
+      assert(ui.setEnabled(panelElement, true));
+      assert(SDL_GetCursor() == resizeCursor);
+      assert(ui.setResizable(panel, false));
+      assert(SDL_GetCursor() == SDL_GetDefaultCursor());
+      assert(ui.setResizable(panel, true));
+      assert(SDL_GetCursor() == resizeCursor);
+      SDL_Event press{};
+      press.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+      press.button.button = SDL_BUTTON_LEFT;
+      press.button.x = move.motion.x;
+      press.button.y = move.motion.y;
+      assert(ui.processEvent(press, window));
+      move.motion.x = 40;
+      assert(ui.processEvent(move, window));
+      assert(ui.setVisible(unrelatedElement, true));
+      assert(SDL_GetCursor() == resizeCursor);
+      // Hiding the resized panel cancels capture and restores the arrow.
+      assert(ui.setVisible(panelElement, false));
+      assert(SDL_GetCursor() == SDL_GetDefaultCursor());
+      press.type = SDL_EVENT_MOUSE_BUTTON_UP;
+      press.button.x = move.motion.x;
+      ui.processEvent(press, window);
+      assert(ui.setVisible(panelElement, true));
+      SDL_Event leave{};
+      leave.type = SDL_EVENT_WINDOW_MOUSE_LEAVE;
+      ui.processEvent(leave, window);
+      assert(SDL_GetCursor() == SDL_GetDefaultCursor());
+      assert(ui.setVisible(unrelatedElement, true));
+      assert(SDL_GetCursor() == SDL_GetDefaultCursor());
       move.motion.x = 100;
       move.motion.y = 100;
       ui.processEvent(move, window);
@@ -1335,6 +1571,172 @@ static void pointerTextSelectionTest() {
   SDL_SetModState(previousMods);
   gpu.destroy();
 }
+static void fittedInputTests() {
+  GraphicsContext gpu;
+  const auto root = std::filesystem::path(DUSKUI_TEST_ASSET_ROOT);
+  if (!gpu.init(256, 180, root / "external/duskgpu/shaders"))
+    return;
+  auto &renderer = gpu.renderer();
+  auto &texts = renderer.texts();
+  const auto font = texts.loadFont(
+      "fitted-input", (root / "external/duskgpu/assets/AvQest.ttf").string(),
+      18);
+  assert(font != INVALID_FONT && texts.createAtlas(font));
+  auto referenceAtlas = texts.createAtlas("fitted-reference", font);
+  const auto highFont = texts.loadFont("fitted-high",
+      (root / "external/duskgpu/assets/AvQest.ttf").string(), 128);
+  const auto highAtlas = texts.createAtlas("fitted-high", highFont);
+  assert(highAtlas != INVALID_FONT_ATLAS);
+  const auto defaultMetrics = renderer.measureTextGlyphs("Meahuned Dagon");
+  assert(referenceAtlas != INVALID_FONT_ATLAS);
+  UIContext ui;
+  ui.setViewport(256, 180);
+  const auto view = ui.createView("fitted fields");
+  const auto parent = ui.rootContainer(view);
+  Style transparent;
+  transparent.noBackground = true;
+  const auto fieldStyle = ui.createStyle(transparent);
+  std::vector<InputId> fields;
+  const Rect rectangles[] = {
+      {10, 10, 18, 12}, {10, 40, 36, 24}, {10, 80, 18, 12},
+      {10, 110, 110, 60}};
+  for (size_t i = 0; i < 4; ++i) {
+    const auto field = ui.createInput();
+    assert(ui.setInputStyle(field, fieldStyle));
+    assert(!ui.input(field)->autoFit);
+    assert(ui.setInputText(field, i == 2 ? "1234567890" : "10"));
+    assert(ui.setInputAutoFit(field, true));
+    assert(ui.addInput(
+        parent, field, Layer::Inner,
+        {rectangles[i].x, rectangles[i].y, rectangles[i].w, rectangles[i].h}));
+    fields.push_back(field);
+  }
+  assert(!ui.setInputAutoFit({}, true));
+  assert(!ui.setInputFontAtlas({}, highAtlas));
+  assert(!ui.setInputFontAtlas(fields[0], -2));
+  const auto format = gpu.getDevice().getSwapchainTextureFormat();
+  if (format != SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM &&
+      format != SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM)
+    return;
+  auto *device = gpu.getDevice().pointer();
+  // Compare the complete small value to an independently fitted named atlas,
+  // at native and double-density rendering. A fixed-size clipped glyph fails.
+  for (bool highResolution : {false, true}) {
+  if (highResolution) referenceAtlas = highAtlas;
+  for (const auto field : fields) {
+    assert(ui.setInputFontAtlas(field, highResolution ? highAtlas : INVALID_FONT_ATLAS));
+    assert(ui.input(field)->fontAtlas == (highResolution ? highAtlas : INVALID_FONT_ATLAS));
+  }
+  const auto measure = [&](std::string_view text) {
+    return renderer.measureTextGlyphsFromAtlas(referenceAtlas, text);
+  };
+  for (int density : {1, 2}) {
+    assert(ui.changeView(view));
+    ui.buildRenderCommands();
+    for (const auto &command : ui.commands())
+      if (command.type == CommandType::DrawText && command.input.valid())
+        assert(command.fontAtlas == (highResolution ? highAtlas : INVALID_FONT_ATLAS));
+    SDL_GPUTextureCreateInfo info{};
+    info.type = SDL_GPU_TEXTURETYPE_2D;
+    info.format = format;
+    info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+    info.width = 256 * density;
+    info.height = 180 * density;
+    info.layer_count_or_depth = info.num_levels = 1;
+    auto *output = SDL_CreateGPUTexture(device, &info);
+    assert(output);
+    SDL_GPUTransferBufferCreateInfo transferInfo{};
+    transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+    transferInfo.size = info.width * info.height * 8;
+    auto *download = SDL_CreateGPUTransferBuffer(device, &transferInfo);
+    assert(download);
+    auto *commands = SDL_AcquireGPUCommandBuffer(device);
+    assert(commands);
+    Frame frame(commands, nullptr, info.width, info.height);
+    Target target(commands, output, info.width, info.height);
+    target.clear().color(Color::black()).beginPass();
+    assert(renderer.changeSamplerMode(SamplerMode::Nearest));
+    ui.submitRenderCommands(renderer, frame, target, renderer.textures());
+    assert(renderer.getSamplerMode() == SamplerMode::Nearest);
+    assert(renderer.changeSamplerMode(SamplerMode::Linear));
+    target.endPass();
+    // Render the reference at identical pixel coordinates in a second target.
+    // Translating highly downsampled glyphs changes interpolation rounding.
+    auto *referenceOutput = SDL_CreateGPUTexture(device, &info);
+    assert(referenceOutput);
+    Target referenceTarget(commands, referenceOutput, info.width, info.height);
+    referenceTarget.clear().color(Color::black()).beginPass();
+    for (size_t i = 0; i < fields.size(); ++i) {
+      const auto r = rectangles[i];
+      const float inset = std::min(r.w, r.h) * .1f;
+      const auto size = measure(ui.input(fields[i])->text);
+      const float w = (r.w - inset * 2) * density;
+      const float h = (r.h - inset * 2) * density;
+      const float factor =
+          std::min((w - std::min(1.f, w * .1f)) / size.w, h / size.h);
+      renderer.drawTextGlyphsFromAtlas(
+          frame, referenceTarget, referenceAtlas, ui.input(fields[i])->text,
+          {(r.x + inset) * density,
+           (r.y + inset) * density + (h - size.h * factor) / 2, size.w * factor,
+           size.h * factor});
+      assert(ui.input(fields[i])->scrollX == 0);
+    }
+    referenceTarget.endPass();
+    auto *copy = SDL_BeginGPUCopyPass(commands);
+    assert(copy);
+    SDL_GPUTextureRegion region{};
+    region.texture = output;
+    region.w = info.width;
+    region.h = info.height;
+    region.d = 1;
+    SDL_GPUTextureTransferInfo transfer{};
+    transfer.transfer_buffer = download;
+    SDL_DownloadFromGPUTexture(copy, &region, &transfer);
+    region.texture = referenceOutput;
+    transfer.offset = info.width * info.height * 4;
+    SDL_DownloadFromGPUTexture(copy, &region, &transfer);
+    SDL_EndGPUCopyPass(copy);
+    assert(frame.submit() && SDL_WaitForGPUIdle(device));
+    const auto *pixels = static_cast<const Uint8 *>(
+        SDL_MapGPUTransferBuffer(device, download, false));
+    assert(pixels);
+    for (const auto r : rectangles) {
+      unsigned ink = 0;
+      for (int y = int(r.y * density); y < int((r.y + r.h) * density); ++y)
+        for (int x = int(r.x * density); x < int((r.x + r.w) * density); ++x) {
+          const size_t a = (y * info.width + x) * 4;
+          const size_t b = a + info.width * info.height * 4;
+          for (size_t channel = 0; channel < 4; ++channel)
+            assert(std::abs(int(pixels[a + channel]) -
+                            int(pixels[b + channel])) <= 2);
+          ink += pixels[a] > 32;
+        }
+      assert(ink > 0);
+    }
+    SDL_UnmapGPUTransferBuffer(device, download);
+    SDL_ReleaseGPUTransferBuffer(device, download);
+    SDL_ReleaseGPUTexture(device, output);
+    SDL_ReleaseGPUTexture(device, referenceOutput);
+    // Pointer positions use the scaled glyph advances, including after zoom.
+    const auto r = rectangles[0];
+    const float inset = r.h * .1f;
+    const float factor = (r.h - 2 * inset) / measure("10").h;
+    SDL_Event down{};
+    down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    down.button.button = SDL_BUTTON_LEFT;
+    down.button.x = r.x + inset + measure("1").w * factor;
+    down.button.y = r.y + r.h / 2;
+    assert(ui.processEvent(down));
+    assert(ui.input(fields[0])->cursor == 1 &&
+           ui.input(fields[0])->anchor == 1);
+    SDL_Event up = down;
+    up.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    assert(ui.processEvent(up));
+  }
+  }
+  assert(renderer.measureTextGlyphs("Meahuned Dagon").w == defaultMetrics.w);
+  for (const auto field : fields) assert(ui.setInputFontAtlas(field, INVALID_FONT_ATLAS));
+}
 static void comboIndicatorTests() {
   UIContext ui;
   ui.setViewport(300, 240);
@@ -1659,6 +2061,34 @@ static void buttonIconTests() {
     disabledIcon |= command.type == CommandType::DrawSprite &&
                     command.resource == icon && command.grayscale;
   assert(disabledIcon);
+  // Explicit colors also work without a background and take state priority.
+  style.noBackground = true;
+  style.iconColors.emplace().hover = Color(1, .78f, .2f, 1);
+  style.iconColors->pressed = Color(.5f, .5f, .5f, 1);
+  style.iconColors->disabled = Color(.3f, .3f, .3f, 1);
+  assert(ui.setButtonStyle(button, ui.createStyle(style)));
+  auto iconTint = [&]() {
+    ui.buildRenderCommands();
+    for (const auto &command : ui.commands())
+      if (command.type == CommandType::DrawSprite && command.resource == icon) {
+        assert(command.tint && !command.grayscale);
+        return *command.tint;
+      }
+    assert(false); return Color::white();
+  };
+  assert(near(iconTint().red(), .3f));
+  assert(ui.setButtonEnabled(button, true));
+  SDL_Event motion{};
+  motion.type = SDL_EVENT_MOUSE_MOTION;
+  motion.motion.x = motion.motion.y = 30;
+  ui.processEvent(motion);
+  assert(near(iconTint().green(), .78f));
+  ui.processEvent(down);
+  assert(near(iconTint().red(), .5f));
+  ui.processEvent(up);
+  motion.motion.x = motion.motion.y = 200;
+  ui.processEvent(motion);
+  assert(near(iconTint().red(), 1));
   assert(ui.setButtonIcon(button, {}));
   ui.buildRenderCommands();
   caption = false;
@@ -1781,6 +2211,87 @@ static void disabledButtonTests() {
     pressedNineSlice |= command.type == CommandType::DrawNineSlice &&
                         command.nineSlice.resource == style.pressedResource;
   assert(pressedNineSlice);
+}
+static void buttonHSVStateTests() {
+  for (const auto type : {BackgroundType::Texture, BackgroundType::NineSlice}) {
+    UIContext ui;
+    ui.setViewport(200, 100);
+    const auto root = ui.rootContainer(ui.createView("HSV states"));
+    const auto base = ui.createResource(0, {0, 0, 16, 16});
+    const auto alternate = ui.createResource(1, {0, 0, 16, 16});
+    Style style;
+    style.backgroundType = type;
+    style.resource = base;
+    style.nineSlice = {base, 2, 2, 2, 2, 4, 4, 4, 4};
+    style.hoverHSV = HSVFilter{120, 1, 1};
+    style.pressedHSV = HSVFilter{0, 1, 1.2f};
+    style.focusedHSV = HSVFilter{-120, .5f, .8f};
+    style.disabledHSV = HSVFilter{0, 0, 1};
+    // HSV takes precedence even if a code-defined style also has a variant.
+    style.hoverResource = alternate;
+    const auto sid = ui.createStyle(style);
+    const auto button = ui.createButton("caption");
+    assert(ui.setButtonStyle(button, sid));
+    const auto placed = ui.addButton(root, button, Layer::Inner, {10, 10, 80, 30});
+    assert(placed);
+    auto expect = [&](std::optional<HSVFilter> filter, ResourceId resource) {
+      ui.buildRenderCommands();
+      bool found = false;
+      for (const auto &command : ui.commands()) {
+        if (command.type == CommandType::DrawText) {
+          assert(!command.hsv); // Filtering the skin must not recolor the caption.
+          continue;
+        }
+        if (command.type != CommandType::DrawSprite &&
+            command.type != CommandType::DrawNineSlice) continue;
+        found = true;
+        assert((type == BackgroundType::Texture ? command.resource
+                                                : command.nineSlice.resource) == resource);
+        assert(command.hsv.has_value() == filter.has_value());
+        if (filter) {
+          assert(near(command.hsv->hueShift, filter->hueShift));
+          assert(near(command.hsv->saturation, filter->saturation));
+          assert(near(command.hsv->brightness, filter->brightness));
+        }
+      }
+      assert(found);
+    };
+    expect({}, base);
+    SDL_Event event{};
+    event.type = SDL_EVENT_KEY_DOWN;
+    event.key.key = SDLK_TAB;
+    ui.processEvent(event);
+    expect(style.focusedHSV, base);
+    event = {};
+    event.type = SDL_EVENT_MOUSE_MOTION;
+    event.motion.x = event.motion.y = 20;
+    ui.processEvent(event);
+    expect(style.hoverHSV, base);
+    event = {};
+    event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    event.button.button = SDL_BUTTON_LEFT;
+    event.button.x = event.button.y = 20;
+    ui.processEvent(event);
+    expect(style.pressedHSV, base);
+    assert(ui.setButtonEnabled(button, false));
+    expect(style.disabledHSV, base);
+    assert(ui.setButtonEnabled(button, true));
+    assert(ui.setEnabled(placed.value, false));
+    expect(style.disabledHSV, base);
+    assert(ui.setEnabled(placed.value, true));
+    event.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    ui.processEvent(event);
+    style.hoverHSV.reset();
+    assert(ui.setStyle(sid, style));
+    event = {};
+    event.type = SDL_EVENT_MOUSE_MOTION;
+    event.motion.x = event.motion.y = 20;
+    ui.processEvent(event);
+    expect({}, alternate); // Sprite-name state variants remain supported.
+    style.hoverResource = {};
+    assert(ui.setStyle(sid, style));
+    expect({}, base); // Missing state overrides leave the base sprite intact.
+  }
 }
 static void imageElementTests() {
   UIContext ui;
@@ -2045,7 +2556,321 @@ static void hintAnimationTests() {
   ui.update(HintDelaySeconds + HintFadeSeconds);
   assert(near(opacity(), 1));
 }
+static void dynamicResourceTests() {
+  UIContext ui;
+  auto resource = ui.createResource(INVALID_TEXTURE_ID, {0, 0, 1, 1});
+  auto image = ui.createImage(resource);
+  assert(ui.setResource(resource, 12, {0, 0, 300, 400}));
+  assert(ui.resource(resource)->texture == 12);
+  assert(near(ui.resource(resource)->source.h, 400));
+  assert(ui.setResource(resource, 13, {0, 0, 400, 300}));
+  assert(ui.image(image)->resource == resource);
+  assert(ui.resource(resource)->texture == 13);
+  assert(near(ui.resource(resource)->source.w, 400));
+  assert(!ui.setResource({}, 14, {0, 0, 1, 1}));
+  assert(!ui.setResource(resource, INVALID_TEXTURE_ID, {0, 0, 1, 1}));
+  assert(!ui.setResource(resource, 14, {0, 0, 0, 1}));
+  assert(!ui.setResource(resource, 14, {0, 0, NAN, 1}));
+  assert(ui.resource(resource)->texture == 13);
+}
+static void contextMenuTests() {
+  UIContext ui;
+  ui.setViewport(300, 200);
+  const auto view = ui.createView("Context menus");
+  const auto parent = ui.createContainer(200, 160);
+  assert(
+      ui.addInnerContainer(ui.rootContainer(view), parent, {0, 0, 200, 160}));
+  const auto button = ui.createButton("Under menu", 10);
+  const auto placed =
+      ui.addButton(parent, button, Layer::Inner, {0, 0, 200, 160});
+  assert(placed);
+  const auto source = componentRef(ComponentType::Button, button);
+  const std::vector<ContextMenuItem> items{
+      {"Unavailable", 11, false}, {"Open", 12}, {"Kick", 13}};
+  auto open = [&] {
+    return ui.openContextMenu(290, 195, items, source, 42, {.width = 180});
+  };
+  auto mouse = [&](Uint32 type, float x, float y,
+                   Uint8 which = SDL_BUTTON_LEFT) {
+    SDL_Event event{};
+    event.type = type;
+    event.button.button = which;
+    event.button.x = x;
+    event.button.y = y;
+    const bool wasOpen = ui.contextMenuOpen();
+    const bool consumed = ui.processEvent(event);
+    assert(!wasOpen || consumed);
+  };
+  auto key = [&](SDL_Keycode code) {
+    SDL_Event event{};
+    event.type = SDL_EVENT_KEY_DOWN;
+    event.key.key = code;
+    assert(ui.processEvent(event));
+  };
+  assert(!ui.openContextMenu(NAN, 0, items));
+  assert(!ui.openContextMenu(0, 0, {}));
+  assert(!ui.openContextMenu(0, 0, items, {}, 0, {.rowHeight = 0}));
+  const auto detached = ui.createContainer(100, 100);
+  const auto detachedButton = ui.createButton("Detached");
+  assert(ui.addButton(detached, detachedButton, Layer::Inner, {0, 0, 100, 32}));
+  assert(!ui.openContextMenu(
+      0, 0, items, componentRef(ComponentType::Button, detachedButton)));
+  assert(open());
+  auto rect = ui.contextMenuRect();
+  assert(near(rect.x, 120) && near(rect.y, 104));
+  ui.buildRenderCommands();
+  assert(std::any_of(ui.commands().begin(), ui.commands().end(), [](const auto &c) { return c.text == "Kick"; }));
+  assert(ui.commands().back().type == CommandType::PopClip);
+  assert(!ui.resizeCursorAt(120, 104));
+  // The right-button release that opened the menu never selects an item.
+  mouse(SDL_EVENT_MOUSE_BUTTON_UP, rect.x + 10, rect.y + 10, SDL_BUTTON_RIGHT);
+  mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, rect.x + 10, rect.y + 10);
+  mouse(SDL_EVENT_MOUSE_BUTTON_UP, rect.x + 10, rect.y + 10);
+  assert(ui.contextMenuOpen() && ui.drainEvents().empty());
+  mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, rect.x + 10, rect.y + 40);
+  mouse(SDL_EVENT_MOUSE_BUTTON_UP, rect.x + 10, rect.y + 40);
+  auto events = ui.drainEvents();
+  assert(events.size() == 1 &&
+         events[0].type == UIEventType::ContextMenuSelected);
+  assert(events[0].actionId == 12 && events[0].contextId == 42 &&
+         events[0].source == source);
+  assert(!ui.contextMenuOpen());
+  assert(open());
+  key(SDLK_DOWN); // Skips the disabled first entry.
+  key(SDLK_RETURN);
+  events = ui.drainEvents();
+  assert(events.size() == 1 && events[0].actionId == 12);
+  assert(open());
+  key(SDLK_UP);
+  key(SDLK_RETURN);
+  events = ui.drainEvents();
+  assert(events.size() == 1 && events[0].actionId == 13);
+  assert(open());
+  // Dismissal cannot activate the underlying button.
+  mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, 10, 10);
+  mouse(SDL_EVENT_MOUSE_BUTTON_UP, 10, 10);
+  events = ui.drainEvents();
+  assert(std::none_of(events.begin(), events.end(), [](const auto &e) {
+    return e.type == UIEventType::Click;
+  }));
+  assert(open());
+  key(SDLK_ESCAPE);
+  assert(!ui.contextMenuOpen());
+  assert(open());
+  ui.setVisible(ui.container(parent)->placement, false);
+  assert(!ui.contextMenuOpen() && !open());
+  ui.setVisible(ui.container(parent)->placement, true);
+  assert(open());
+  ui.setEnabled(ui.container(parent)->placement, false);
+  assert(!ui.contextMenuOpen());
+  ui.setEnabled(ui.container(parent)->placement, true);
+  assert(open());
+  ui.setButtonEnabled(button, false);
+  assert(!ui.contextMenuOpen() && !open());
+  ui.setButtonEnabled(button, true);
+  assert(open());
+  auto hiddenPlacement = ui.element(placed.value)->placement;
+  hiddenPlacement.visible = false;
+  ui.setPlacement(placed.value, hiddenPlacement);
+  ui.update();
+  assert(!ui.contextMenuOpen());
+  hiddenPlacement.visible = true;
+  ui.setPlacement(placed.value, hiddenPlacement);
+  assert(open());
+  auto other = ui.createView("Other");
+  ui.changeView(other);
+  assert(!ui.contextMenuOpen() && !open());
+  ui.changeView(view);
+  assert(open());
+  SDL_Event lost{};
+  lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+  ui.processEvent(lost);
+  assert(!ui.contextMenuOpen());
+  assert(open());
+  ui.remove(placed.value);
+  assert(!ui.contextMenuOpen() && !open());
+  // Background menus have no owner and scroll when taller than the viewport.
+  ui.setViewport(100, 64);
+  assert(ui.openContextMenu(90, 60, items));
+  rect = ui.contextMenuRect();
+  assert(near(rect.x, 0) && near(rect.y, 0) && near(rect.w, 100) &&
+         near(rect.h, 64));
+  SDL_Event wheel{};
+  wheel.type = SDL_EVENT_MOUSE_WHEEL;
+  wheel.wheel.y = -1;
+  assert(ui.processEvent(wheel));
+  mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, 10, 40);
+  mouse(SDL_EVENT_MOUSE_BUTTON_UP, 10, 40);
+  events = ui.drainEvents();
+  assert(events.size() == 1 && events[0].actionId == 13);
+  assert(ui.openContextMenu(0, 0, items));
+  key(SDLK_END);
+  key(SDLK_RETURN);
+  events = ui.drainEvents();
+  assert(events.size() == 1 && events[0].actionId == 13);
+  assert(ui.openContextMenu(0, 0, items));
+  ui.setViewport(20, 10);
+  ui.update();
+  assert(!ui.contextMenuOpen());
+}
+static void contextSubmenuTests() {
+  UIContext ui;
+  ui.setViewport(640, 240);
+  const auto view = ui.createView("Submenus");
+  const auto owner = ui.createButton("Owner");
+  assert(ui.addButton(ui.rootContainer(view), owner, Layer::Inner,
+                      {0, 0, 40, 30}));
+  const auto source = componentRef(ComponentType::Button, owner);
+  const auto icon = ui.createResource(1, {0, 0, 20, 20});
+  std::vector<ContextMenuItem> items{{"Assign",
+                                      0,
+                                      true,
+                                      {{"Alice", 11, true, {}, 0, icon},
+                                       {"Unavailable", 12, false},
+                                       {"Bob", 13, true, {}, 99}}},
+                                     {"Remove", 14}};
+  auto open = [&](float x = 20) {
+    assert(ui.openContextMenu(x, 20, items, source, 42, {.width = 160}));
+  };
+  auto hover = [&](float x, float y) {
+    SDL_Event e{};
+    e.type = SDL_EVENT_MOUSE_MOTION;
+    e.motion.x = x;
+    e.motion.y = y;
+    assert(ui.processEvent(e));
+  };
+  auto click = [&](float x, float y) {
+    SDL_Event e{};
+    e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    e.button.button = SDL_BUTTON_LEFT;
+    e.button.x = x;
+    e.button.y = y;
+    assert(ui.processEvent(e));
+    e.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    assert(ui.processEvent(e));
+  };
+  auto key = [&](SDL_Keycode k) {
+    SDL_Event e{};
+    e.type = SDL_EVENT_KEY_DOWN;
+    e.key.key = k;
+    assert(ui.processEvent(e));
+  };
+  open();
+  hover(30, 30);
+  assert(ui.contextMenuDepth() == 2);
+  auto sub = ui.contextMenuRect(1);
+  assert(near(sub.x, 180) && near(sub.y, 20));
+  hover(sub.x + 10, sub.y + 40);
+  click(sub.x + 10, sub.y + 40);
+  assert(ui.contextMenuOpen() && ui.drainEvents().empty());
+  hover(sub.x + 10, sub.y + 10);
+  ui.buildRenderCommands();
+  assert(std::any_of(ui.commands().begin(), ui.commands().end(),
+                     [&](const auto &c) { return c.resource == icon; }));
+  click(sub.x + 10, sub.y + 10);
+  auto events = ui.drainEvents();
+  assert(events.size() == 1 && events[0].actionId == 11 &&
+         events[0].contextId == 0 && events[0].source == source);
+  assert(!ui.contextMenuOpen());
+  open();
+  hover(30, 30);
+  hover(30, 60);
+  assert(ui.contextMenuDepth() == 1);
+  open(630);
+  const auto root = ui.contextMenuRect();
+  hover(root.x + 10, root.y + 10);
+  sub = ui.contextMenuRect(1);
+  assert(near(sub.x + sub.w, root.x));
+  key(SDLK_LEFT);
+  assert(ui.contextMenuDepth() == 1);
+  key(SDLK_RIGHT);
+  assert(ui.contextMenuDepth() == 2);
+  key(SDLK_DOWN);
+  key(SDLK_RETURN);
+  events = ui.drainEvents();
+  assert(events.size() == 1 && events[0].actionId == 13 &&
+         events[0].contextId == 99);
+  open();
+  key(SDLK_DOWN);
+  key(SDLK_RIGHT);
+  key(SDLK_ESCAPE);
+  assert(ui.contextMenuDepth() == 1);
+  key(SDLK_ESCAPE);
+  assert(!ui.contextMenuOpen());
+  open();
+  hover(30, 30);
+  ui.setButtonEnabled(owner, false);
+  assert(!ui.contextMenuOpen());
+  ui.setButtonEnabled(owner, true);
+  open(); hover(30, 30);
+  ui.setViewport(620, 200); ui.update();
+  assert(ui.contextMenuDepth() == 1);
+  ui.setViewport(640, 240);
+  items = {{"Root", 0, true, {{"Nested", 0, true, {{"Leaf", 17, true, {}, 123}}}}}};
+  open(); hover(30, 30);
+  sub = ui.contextMenuRect(1); hover(sub.x + 10, sub.y + 10);
+  assert(ui.contextMenuDepth() == 3);
+  key(SDLK_RETURN); events = ui.drainEvents();
+  // Hovering the parent opens the third level; its leaf still needs selection.
+  assert(events.empty());
+  key(SDLK_DOWN); key(SDLK_RETURN); events = ui.drainEvents();
+  assert(events.size() == 1 && events[0].actionId == 17 && events[0].contextId == 123);
+  open();
+  std::vector<ContextMenuItem> oversized(4097);
+  assert(!ui.openContextMenu(0, 0, std::move(oversized)) && ui.contextMenuOpen());
+  std::vector<ContextMenuItem> many;
+  for (uint64_t i = 0; i < 20; ++i)
+    many.push_back({std::to_string(i), 15, true, {}, i});
+  items = {{"Many", 0, true, many}};
+  ui.setViewport(640, 64);
+  open();
+  const auto parent = ui.contextMenuRect();
+  hover(parent.x + 10, parent.y + 10);
+  sub = ui.contextMenuRect(1);
+  hover(sub.x + 10, sub.y + 10);
+  SDL_Event wheel{};
+  wheel.type = SDL_EVENT_MOUSE_WHEEL;
+  wheel.wheel.y = -1;
+  assert(ui.processEvent(wheel));
+  click(sub.x + 10, sub.y + 40);
+  events = ui.drainEvents();
+  assert(events.size() == 1 && events[0].contextId == 2);
+}
+static void labelFontAtlasTests() {
+  UIContext ui;
+  const auto view = ui.createView("Font atlases");
+  const auto label = ui.createLabel("Chat message");
+  const auto other = ui.createLabel("Normal label");
+  assert(ui.addLabel(ui.rootContainer(view), label, Layer::Inner, {10, 10, 200, 40}));
+  assert(ui.addLabel(ui.rootContainer(view), other, Layer::Inner, {10, 60, 200, 40}));
+  assert(!ui.setLabelFontAtlas({}, 7));
+  assert(!ui.setLabelFontAtlas(label, -2));
+  ui.update();
+  const auto passes = ui.layoutPasses();
+  assert(ui.setLabelFontAtlas(label, 7));
+  ui.setLabelText(label, "Updated chat message");
+  assert(ui.setLabelStyle(label, ui.createStyle()));
+  ui.buildRenderCommands();
+  assert(ui.layoutPasses() == passes);
+  bool found = false;
+  for (const auto &command : ui.commands()) {
+    if (command.text == "Updated chat message") {
+      assert(command.type == CommandType::DrawText && command.fontAtlas == 7);
+      assert(near(command.rect.w, 200));
+      found = true;
+    } else if (command.text == "Normal label") {
+      assert(command.fontAtlas == INVALID_FONT_ATLAS);
+    }
+  }
+  assert(found);
+  assert(ui.setLabelFontAtlas(label, INVALID_FONT_ATLAS));
+  assert(ui.label(label)->fontAtlas == INVALID_FONT_ATLAS);
+}
 int main() {
+  labelFontAtlasTests();
+  contextMenuTests();
+  contextSubmenuTests();
+  dynamicResourceTests();
   rendererIntegrationTest();
   hintTests();
   hintAnimationTests();
@@ -2066,14 +2891,17 @@ int main() {
   inputTests();
   textboxTests();
   pointerTextSelectionTest();
+  fittedInputTests();
   comboIndicatorTests();
   comboSpriteIndicatorSizingTests();
   comboPopupSkinTests();
   comboPopupTests();
   buttonIconTests();
   disabledButtonTests();
+  buttonHSVStateTests();
   imageElementTests();
   demoJsonLoadingTest();
+  hsvJsonLoadingTests();
   jsonRoundTripTest();
   std::cout << "DuskUI core tests passed\n";
 }

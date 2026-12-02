@@ -41,3 +41,4 @@ target_compile_definitions(duskui_tests PRIVATE
 target_link_libraries(duskui_tests PRIVATE duskui_demo_views)
 target_include_directories(duskui_tests PRIVATE src)
 add_test(NAME duskui_core COMMAND duskui_tests)
+set_tests_properties(duskui_core PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")

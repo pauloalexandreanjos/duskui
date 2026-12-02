@@ -114,6 +114,21 @@ void UIContext::setResizeCursor(std::optional<SDL_SystemCursor> shape) {
     setResizeCursor(std::nullopt);
 }
 
+void UIContext::refreshResizeCursor() {
+  // Headless contexts must keep layout lazy. Cursor queries need a live window.
+  if (!lastWindow_)
+    return;
+  if (resizing_.valid()) {
+    setResizeCursor(cursorForEdges(resizeEdges_));
+    return;
+  }
+  update();
+  setResizeCursor(mouseInside_ && !captured_.valid() && !dragging_.valid() &&
+                          !comboOptionAt(lastMouseX_, lastMouseY_)
+                      ? resizeCursorAt(lastMouseX_, lastMouseY_)
+                      : std::nullopt);
+}
+
 ViewId UIContext::createView(std::string name) {
   ContainerId root = containers_.create();
   ViewId id = views_.create(View{root, std::move(name), true});
@@ -126,6 +141,7 @@ ViewId UIContext::createView(std::string name) {
 bool UIContext::changeView(ViewId id) {
   if (!views_.contains(id))
     return false;
+  closeContextMenu();
   closeCombo();
   setResizeCursor(std::nullopt);
   setFocus({}, lastWindow_);
@@ -145,6 +161,7 @@ bool UIContext::setViewEnabled(ViewId id, bool enabled) {
     return false;
   v->enabled = enabled;
   if (!enabled && id == active_) {
+    closeContextMenu();
     mouseInside_ = false;
     resetHint();
     closeCombo();
@@ -167,6 +184,7 @@ bool UIContext::destroyView(ViewId id) {
   if (!v)
     return false;
   if (active_ == id) {
+    closeContextMenu();
     closeCombo();
     setResizeCursor(std::nullopt);
     setFocus({}, lastWindow_);
@@ -246,6 +264,15 @@ StyleId UIContext::createStyle(Style s) { return styles_.create(std::move(s)); }
 ResourceId UIContext::createResource(TextureId id, Rect source) {
   return resources_.create(Resource{id, source});
 }
+bool UIContext::setResource(ResourceId id, TextureId texture, Rect source) {
+  auto *resource = resources_.tryGet(id);
+  if (!resource || texture < 0 || !std::isfinite(source.x) || !std::isfinite(source.y) ||
+      !std::isfinite(source.w) || !std::isfinite(source.h) || source.w <= 0 || source.h <= 0)
+    return false;
+  *resource = Resource{texture, source};
+  dirty_ |= Visual;
+  return true;
+}
 ResourceId UIContext::createSpriteResource(const Sprite &sprite,
                                            std::string_view animation) {
   Resource resource;
@@ -317,14 +344,15 @@ size_t UIContext::textCursorAt(ElementId id, float x, float y) const {
                                  return cache.element == id;
                                });
   if (it == textHitCaches_.end() || it->text != input->text ||
-      it->font != input->font ||
+      it->font != input->font || it->fontAtlas != input->fontAtlas ||
+      it->autoFit != input->autoFit ||
       it->elementRect.x != element->rect.x ||
       it->elementRect.y != element->rect.y ||
       it->elementRect.w != element->rect.w ||
       it->elementRect.h != element->rect.h || it->stops.empty())
     return input->text.size();
-  const float px = (x - it->textRect.x) * it->scaleX + it->scrollX;
-  const float py = (y - it->textRect.y) * it->scaleY + it->scrollY;
+  const float px = ((x - it->textRect.x) * it->scaleX + it->scrollX) / it->glyphScale;
+  const float py = ((y - it->textRect.y) * it->scaleY + it->scrollY) / it->glyphScale;
   const size_t lastRow = it->stops.back().row;
   const size_t row = py <= 0 ? 0 : std::min(lastRow, size_t(py / it->lineHeight));
   size_t closest = 0;
@@ -507,6 +535,8 @@ void UIContext::captureFollowParentBaseline(ContainerId id) {
   child->followParentBaseValid = true;
 }
 void UIContext::clearInteraction(ElementId id) {
+  if (id.valid() && attached(contextSource_) == id)
+    closeContextMenu();
   if (id.valid() && attached(hintTarget_) == id)
     resetHint();
   if (auto *combo = combos_.tryGet(openCombo_); combo && combo->placement == id)
@@ -537,6 +567,8 @@ void UIContext::clearSubtreeInteraction(ElementId ancestor) {
     }
     return false;
   };
+  if (belongs(attached(contextSource_)))
+    closeContextMenu();
   if (auto *combo = combos_.tryGet(openCombo_);
       combo && belongs(combo->placement))
     closeCombo();
@@ -554,6 +586,7 @@ void UIContext::clearSubtreeInteraction(ElementId ancestor) {
     resetHint();
 }
 void UIContext::destroyComponent(ComponentRef r) {
+  if (r == contextSource_) closeContextMenu();
   if (hintTarget_ == r)
     resetHint();
   std::erase_if(hints_, [&](const Hint &hint) { return hint.component == r; });
@@ -671,6 +704,8 @@ bool UIContext::setResizable(ContainerId id, bool b) {
   auto *c = containers_.tryGet(id);
   if (!c)
     return false;
+  if (c->resizable == b)
+    return true;
   c->resizable = b;
   if (!b) {
     if (resizing_ == id) {
@@ -678,8 +713,8 @@ bool UIContext::setResizable(ContainerId id, bool b) {
       resizeEdges_ = 0;
       captured_ = {};
     }
-    setResizeCursor(std::nullopt);
   }
+  refreshResizeCursor();
   return true;
 }
 bool UIContext::setFollowParentResize(ContainerId id, bool enabled) {
@@ -775,24 +810,28 @@ bool UIContext::setVisible(ElementId id, bool b) {
   auto *e = elements_.tryGet(id);
   if (!e)
     return false;
+  if (e->placement.visible == b)
+    return true;
   e->placement.visible = b;
   if (!b) {
     clearSubtreeInteraction(id);
-    setResizeCursor(std::nullopt);
   }
   markLayout();
+  refreshResizeCursor();
   return true;
 }
 bool UIContext::setEnabled(ElementId id, bool b) {
   auto *e = elements_.tryGet(id);
   if (!e)
     return false;
+  if (e->placement.enabled == b)
+    return true;
   e->placement.enabled = b;
   if (!b) {
     clearSubtreeInteraction(id);
-    setResizeCursor(std::nullopt);
   }
   dirty_ |= Visual | InputDirty;
+  refreshResizeCursor();
   return true;
 }
 bool UIContext::setButtonEnabled(ButtonId id, bool enabled) {
@@ -916,6 +955,16 @@ bool UIContext::setImageStyle(ImageId id, StyleId s) {
   dirty_ |= Visual;
   return true;
 }
+bool UIContext::setImageSampler(ImageId id, SamplerMode sampler) {
+  auto *image = images_.tryGet(id);
+  if (!image || (sampler != SamplerMode::Linear && sampler != SamplerMode::Nearest))
+    return false;
+  if (image->sampler != sampler) {
+    image->sampler = sampler;
+    dirty_ |= Visual;
+  }
+  return true;
+}
 bool UIContext::setInputStyle(InputId id, StyleId s) {
   auto *p = inputs_.tryGet(id);
   auto *selected = styles_.tryGet(s);
@@ -932,6 +981,28 @@ bool UIContext::setInputFont(InputId id, FontId font) {
   if (!input)
     return false;
   input->font = font;
+  return true;
+}
+bool UIContext::setInputAutoFit(InputId id, bool enabled) {
+  auto *input = inputs_.tryGet(id);
+  if (!input)
+    return false;
+  if (input->autoFit != enabled) {
+    input->autoFit = enabled;
+    input->scrollX = 0;
+    dirty_ |= Visual;
+  }
+  return true;
+}
+bool UIContext::setInputFontAtlas(InputId id, FontAtlasId atlas) {
+  auto *input = inputs_.tryGet(id);
+  if (!input || atlas < INVALID_FONT_ATLAS)
+    return false;
+  if (input->fontAtlas != atlas) {
+    input->fontAtlas = atlas;
+    input->scrollX = 0;
+    dirty_ |= Visual;
+  }
   return true;
 }
 bool UIContext::setTextboxStyle(TextboxId id, StyleId s) {
@@ -1013,6 +1084,18 @@ bool UIContext::setLabelFont(LabelId id, FontId font) {
   dirty_ |= Visual;
   return true;
 }
+bool UIContext::setLabelFontAtlas(LabelId id, FontAtlasId atlas) {
+  auto *label = labels_.tryGet(id);
+  if (!label || atlas < INVALID_FONT_ATLAS)
+    return false;
+  if (label->fontAtlas != atlas) {
+    label->fontAtlas = atlas;
+    label->rasterizedText = INVALID_TEXT;
+    staticTextPending_ = true;
+    dirty_ |= Visual;
+  }
+  return true;
+}
 bool UIContext::setInputText(InputId id, std::string s) {
   auto *p = inputs_.tryGet(id);
   if (!p)
@@ -1038,6 +1121,11 @@ void UIContext::setViewport(float w, float h) {
   if (w != viewportW_ || h != viewportH_) {
     viewportW_ = w;
     viewportH_ = h;
+    if (!contextLevels_.empty()) {
+      contextLevels_.resize(1);
+      contextLevels_[0].highlighted.reset();
+      contextLevels_[0].pressed.reset();
+    }
     markLayout();
   }
 }
@@ -1197,11 +1285,47 @@ void UIContext::update(float deltaSeconds) {
     measureDirty_ = false;
     ++layoutPasses_;
   }
+  if (contextMenuOpen() && (contextVisibleRows() == 0 ||
+                             !contextSourceAvailable(contextSource_)))
+    closeContextMenu();
   updateHint(deltaSeconds);
 }
 void UIContext::prepareStaticText(Renderer &renderer, Window &window,
                                   FontId font) {
   update();
+  if (contextMenuOpen()) {
+    const auto *style = styles_.tryGet(contextStyle_.style);
+    const FontId selected = contextStyle_.font != INVALID_FONT ? contextStyle_.font
+        : style && style->font != INVALID_FONT ? style->font : font;
+    if (contextFont_ != selected) {
+      contextFont_ = selected;
+      dirty_ |= Visual;
+    }
+    if (selected != INVALID_FONT) {
+      const auto prepare =
+          [&](auto &&self, const std::vector<ContextMenuItem> &items) -> void {
+        for (const auto &item : items) {
+          self(self, item.children);
+          const Color color = item.enabled
+                                  ? (style ? style->text : Color::white())
+                                  : Color(.5f, .5f, .5f, 1);
+          auto caption =
+              std::find_if(contextCaptions_.begin(), contextCaptions_.end(),
+                           [&](const ContextCaption &c) {
+                             return c.text == item.text && c.font == selected &&
+                                    sameColor(c.color, color);
+                           });
+          if (caption == contextCaptions_.end()) {
+            const auto texture =
+                renderer.texts().createText(window, item.text, color, selected);
+            contextCaptions_.push_back({item.text, selected, color, texture});
+            dirty_ |= Visual;
+          }
+        }
+      };
+      prepare(prepare, contextItems_);
+    }
+  }
   if (auto *hint = currentHint(); hint && font != INVALID_FONT &&
       (hint->texture == INVALID_TEXT || hint->font != font)) {
     hint->texture = renderer.texts().createText(window, hint->text,
@@ -1214,7 +1338,8 @@ void UIContext::prepareStaticText(Renderer &renderer, Window &window,
   staticTextPending_ = false;
   for (size_t i = 0; i < labels_.slots(); ++i) {
     auto *label = labels_.tryGet(labels_.handleAt(i));
-    if (!label || label->dynamic || label->text.empty() ||
+    if (!label || label->fontAtlas != INVALID_FONT_ATLAS || label->dynamic ||
+        label->text.empty() ||
         label->rasterizedText != INVALID_TEXT)
       continue;
     const FontId selected = label->font != INVALID_FONT ? label->font : font;
@@ -1297,6 +1422,7 @@ void UIContext::closeCombo() {
   dirty_ |= Visual;
 }
 void UIContext::showCombo(ComboId id) {
+  closeContextMenu();
   update();
   auto *combo = combos_.tryGet(id);
   if (!combo || comboVisibleRows(id) == 0)
@@ -1360,6 +1486,383 @@ static Command backgroundCommand(const Style *style, Rect rect,
     command.nineSlice = style->nineSlice;
   }
   return command;
+}
+bool UIContext::contextSourceAvailable(ComponentRef source) const {
+  const auto *view = views_.tryGet(active_);
+  if (!view || !view->enabled)
+    return false;
+  if (source.index == UINT32_MAX)
+    return source.generation == 0;
+  if (!valid(source))
+    return false;
+  if (source.type == ComponentType::Button &&
+      !buttons_.tryGet({source.index, source.generation})->enabled)
+    return false;
+  if (source.type == ComponentType::Checkbox &&
+      !checkboxes_.tryGet({source.index, source.generation})->enabled)
+    return false;
+  auto placed = attached(source);
+  if (!placed.valid() &&
+      source != componentRef(ComponentType::Container, view->rootContainer))
+    return false;
+  while (placed.valid()) {
+    const auto *e = elements_.tryGet(placed);
+    if (!e || !e->placement.visible || !e->placement.enabled)
+      return false;
+    const auto *parent = containers_.tryGet(e->parent);
+    if (!parent)
+      return false;
+    if (parent->owner.valid())
+      return parent->owner == active_;
+    placed = parent->placement;
+  }
+  return source == componentRef(ComponentType::Container, view->rootContainer);
+}
+bool UIContext::openContextMenu(float x, float y,
+                                std::vector<ContextMenuItem> items,
+                                ComponentRef source, uint64_t contextId,
+                                ContextMenuStyle style) {
+  const auto *view = views_.tryGet(active_);
+  if (!view || !view->enabled || items.empty() || !std::isfinite(x) ||
+      !std::isfinite(y) || !std::isfinite(style.width) ||
+      !std::isfinite(style.rowHeight) || style.width <= 0 ||
+      style.rowHeight <= 0 || viewportW_ <= 0 || viewportH_ < style.rowHeight ||
+      (style.style.valid() && !styles_.contains(style.style)) ||
+      !contextSourceAvailable(source))
+    return false;
+  size_t count = 0;
+  const auto valid = [&](auto &&self, const std::vector<ContextMenuItem> &list,
+                         size_t depth) -> bool {
+    if (depth > 16)
+      return false;
+    for (const auto &item : list) {
+      if (++count > 4096 ||
+          (item.icon.valid() && !resources_.contains(item.icon)) ||
+          !self(self, item.children, depth + 1))
+        return false;
+    }
+    return true;
+  };
+  if (!valid(valid, items, 0))
+    return false;
+  closeCombo();
+  setFocus({}, lastWindow_);
+  setHover({});
+  captured_ = {};
+  dragging_ = resizing_ = {};
+  setResizeCursor(std::nullopt);
+  resetHint();
+  contextItems_ = std::move(items);
+  contextSource_ = source;
+  contextId_ = contextId;
+  contextStyle_ = style;
+  contextX_ = x;
+  contextY_ = y;
+  contextLevels_ = {ContextLevel{}};
+  dirty_ |= Visual;
+  return true;
+}
+void UIContext::closeContextMenu() {
+  if (!contextMenuOpen())
+    return;
+  contextItems_.clear();
+  contextSource_ = {};
+  contextId_ = 0;
+  contextLevels_.clear();
+  dirty_ |= Visual;
+}
+const std::vector<ContextMenuItem> &
+UIContext::contextLevelItems(size_t level) const {
+  auto *items = &contextItems_;
+  for (size_t i = 1; i <= level; ++i)
+    items = &(*items)[contextLevels_[i].parentItem].children;
+  return *items;
+}
+size_t UIContext::contextVisibleRows(size_t level) const {
+  if (!contextMenuOpen() || level >= contextLevels_.size() || viewportW_ <= 0 ||
+      viewportH_ < contextStyle_.rowHeight)
+    return 0;
+  return size_t(
+      std::min(double(contextLevelItems(level).size()),
+               std::floor(double(viewportH_) / contextStyle_.rowHeight)));
+}
+Rect UIContext::contextMenuRect(size_t level) const {
+  const float width = std::min(contextStyle_.width, viewportW_);
+  const float height =
+      float(contextVisibleRows(level)) * contextStyle_.rowHeight;
+  if (height <= 0)
+    return {};
+  if (level == 0)
+    return {std::clamp(contextX_, 0.f, viewportW_ - width),
+            std::clamp(contextY_, 0.f, viewportH_ - height), width, height};
+  const auto parent = contextMenuRect(level - 1);
+  const auto rows = contextVisibleRows(level - 1);
+  const auto first = std::min(contextLevels_[level - 1].first,
+                              contextLevelItems(level - 1).size() - rows);
+  const float x = parent.x + parent.w + width <= viewportW_
+                      ? parent.x + parent.w
+                      : parent.x - width;
+  const float y = parent.y + float(contextLevels_[level].parentItem - first) *
+                                 contextStyle_.rowHeight;
+  return {std::clamp(x, 0.f, viewportW_ - width),
+          std::clamp(y, 0.f, viewportH_ - height), width, height};
+}
+std::optional<size_t> UIContext::contextLevelAt(float x, float y) const {
+  for (size_t i = contextLevels_.size(); i > 0; --i)
+    if (inside(contextMenuRect(i - 1), x, y))
+      return i - 1;
+  return {};
+}
+std::optional<size_t> UIContext::contextOptionAt(float x, float y,
+                                                 size_t level) const {
+  const auto rect = contextMenuRect(level);
+  if (!inside(rect, x, y))
+    return {};
+  const auto &items = contextLevelItems(level);
+  const size_t first = std::min(contextLevels_[level].first,
+                                items.size() - contextVisibleRows(level));
+  const size_t index = first + size_t((y - rect.y) / contextStyle_.rowHeight);
+  return index < items.size() ? std::optional<size_t>(index) : std::nullopt;
+}
+void UIContext::openContextSubmenu(size_t level, size_t index) {
+  const auto &item = contextLevelItems(level)[index];
+  if (!item.enabled || item.children.empty())
+    return;
+  if (contextLevels_.size() > level + 1 &&
+      contextLevels_[level + 1].parentItem == index)
+    return;
+  contextLevels_.resize(level + 1);
+  ContextLevel child;
+  child.parentItem = index;
+  contextLevels_.push_back(child);
+  dirty_ |= Visual;
+}
+void UIContext::selectContextOption(size_t level, size_t index) {
+  const auto &items = contextLevelItems(level);
+  if (index >= items.size() || !items[index].enabled)
+    return;
+  if (!items[index].children.empty()) {
+    openContextSubmenu(level, index);
+    return;
+  }
+  events_.push_back({UIEventType::ContextMenuSelected, contextSource_,
+                     items[index].actionId,
+                     items[index].contextId.value_or(contextId_)});
+  closeContextMenu();
+}
+bool UIContext::contextMenuEvent(const SDL_Event &ev) {
+  if (ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+    closeContextMenu();
+    return false;
+  }
+  if (ev.type == SDL_EVENT_MOUSE_MOTION) {
+    lastMouseX_ = ev.motion.x;
+    lastMouseY_ = ev.motion.y;
+    if (const auto level = contextLevelAt(lastMouseX_, lastMouseY_)) {
+      const auto option = contextOptionAt(lastMouseX_, lastMouseY_, *level);
+      auto &state = contextLevels_[*level];
+      state.highlighted = option;
+      if (option && !contextLevelItems(*level)[*option].enabled)
+        state.highlighted.reset();
+      if (state.highlighted &&
+          !contextLevelItems(*level)[*option].children.empty())
+        openContextSubmenu(*level, *option);
+      else
+        contextLevels_.resize(*level + 1);
+    }
+    dirty_ |= Visual;
+    return true;
+  }
+  if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+      ev.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+    lastMouseX_ = ev.button.x;
+    lastMouseY_ = ev.button.y;
+    const auto level = contextLevelAt(lastMouseX_, lastMouseY_);
+    const auto option = level
+                            ? contextOptionAt(lastMouseX_, lastMouseY_, *level)
+                            : std::nullopt;
+    if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+      for (auto &state : contextLevels_)
+        state.pressed.reset();
+      if (!option || ev.button.button == SDL_BUTTON_RIGHT)
+        closeContextMenu();
+      else if (ev.button.button == SDL_BUTTON_LEFT &&
+               contextLevelItems(*level)[*option].enabled) {
+        contextLevels_[*level].pressed = option;
+        if (!contextLevelItems(*level)[*option].children.empty())
+          openContextSubmenu(*level, *option);
+      }
+    } else if (ev.button.button == SDL_BUTTON_LEFT) {
+      if (option && contextLevels_[*level].pressed == option)
+        selectContextOption(*level, *option);
+      for (auto &state : contextLevels_)
+        state.pressed.reset();
+    }
+    dirty_ |= Visual;
+    return true;
+  }
+  if (ev.type == SDL_EVENT_MOUSE_WHEEL) {
+    const size_t level = contextLevelAt(lastMouseX_, lastMouseY_)
+                             .value_or(contextLevels_.size() - 1);
+    const size_t rows = contextVisibleRows(level);
+    if (rows) {
+      contextLevels_.resize(level + 1);
+      auto &state = contextLevels_[level];
+      const size_t maxFirst = contextLevelItems(level).size() - rows;
+      state.first = std::min(state.first, maxFirst);
+      const float direction =
+          ev.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.f : 1.f;
+      if (ev.wheel.y * direction > 0 && state.first > 0)
+        --state.first;
+      if (ev.wheel.y * direction < 0 && state.first < maxFirst)
+        ++state.first;
+      state.highlighted.reset();
+      state.pressed.reset();
+      dirty_ |= Visual;
+    }
+    return true;
+  }
+  if (ev.type == SDL_EVENT_KEY_DOWN) {
+    size_t level = contextLevels_.size() - 1;
+    if (ev.key.key == SDLK_TAB)
+      closeContextMenu();
+    else if (ev.key.key == SDLK_ESCAPE || ev.key.key == SDLK_LEFT) {
+      if (level)
+        contextLevels_.pop_back();
+      else if (ev.key.key == SDLK_ESCAPE)
+        closeContextMenu();
+    } else if (ev.key.key == SDLK_RETURN || ev.key.key == SDLK_SPACE ||
+               ev.key.key == SDLK_RIGHT) {
+      const auto highlighted = contextLevels_[level].highlighted;
+      if (!ev.key.repeat && highlighted) {
+        if (ev.key.key != SDLK_RIGHT ||
+            !contextLevelItems(level)[*highlighted].children.empty()) {
+          selectContextOption(level, *highlighted);
+          if (contextMenuOpen() && contextLevels_.size() > level + 1) {
+            auto &child = contextLevels_.back();
+            const auto &items = contextLevelItems(level + 1);
+            for (size_t i = 0; i < items.size(); ++i)
+              if (items[i].enabled) {
+                child.highlighted = i;
+                const auto rows = contextVisibleRows(level + 1);
+                if (rows && i >= rows)
+                  child.first = i - rows + 1;
+                break;
+              }
+          }
+        }
+      }
+    } else if (ev.key.key == SDLK_UP || ev.key.key == SDLK_DOWN ||
+               ev.key.key == SDLK_HOME || ev.key.key == SDLK_END) {
+      auto &state = contextLevels_[level];
+      const auto &items = contextLevelItems(level);
+      const bool backwards = ev.key.key == SDLK_UP || ev.key.key == SDLK_END;
+      size_t index =
+          state.highlighted.value_or(backwards ? 0 : items.size() - 1);
+      if (ev.key.key == SDLK_HOME)
+        index = items.size() - 1;
+      if (ev.key.key == SDLK_END)
+        index = 0;
+      for (size_t tries = 0; tries < items.size(); ++tries) {
+        index = backwards ? (index == 0 ? items.size() - 1 : index - 1)
+                          : (index + 1) % items.size();
+        if (items[index].enabled) {
+          state.highlighted = index;
+          const size_t rows = contextVisibleRows(level);
+          state.first = std::min(state.first, items.size() - rows);
+          if (index < state.first)
+            state.first = index;
+          else if (index >= state.first + rows)
+            state.first = index - rows + 1;
+          break;
+        }
+      }
+      state.pressed.reset();
+    }
+    dirty_ |= Visual;
+    return true;
+  }
+  return ev.type == SDL_EVENT_KEY_UP || ev.type == SDL_EVENT_TEXT_INPUT ||
+         ev.type == SDL_EVENT_TEXT_EDITING;
+}
+void UIContext::emitContextMenu() {
+  if (!contextVisibleRows())
+    return;
+  const Style fallback;
+  const auto *style = styles_.tryGet(contextStyle_.style);
+  if (!style)
+    style = &fallback;
+  push(commands_, viewport(viewportW_, viewportH_));
+  for (size_t level = 0; level < contextLevels_.size(); ++level) {
+    const auto rect = contextMenuRect(level);
+    const auto rows = contextVisibleRows(level);
+    const auto &items = contextLevelItems(level);
+    const auto &state = contextLevels_[level];
+    Command background;
+    background.rect = {rect.x + 3, rect.y + 3, rect.w, rect.h};
+    background.color = Color(0, 0, 0, .5f);
+    commands_.push_back(background);
+    background.rect = rect;
+    background.color = Color(.04f, .04f, .04f, 1);
+    commands_.push_back(background);
+    const size_t first = std::min(state.first, items.size() - rows);
+    for (size_t row = 0; row < rows; ++row) {
+      const size_t index = first + row;
+      const auto &item = items[index];
+      Rect r{rect.x + 1, rect.y + float(row) * contextStyle_.rowHeight + 1,
+             std::max(0.f, rect.w - 2),
+             std::max(0.f, contextStyle_.rowHeight - 1)};
+      background.rect = r;
+      background.color = !item.enabled                ? style->disabled
+                         : state.pressed == index     ? style->pressed
+                         : state.highlighted == index ? style->hover
+                                                      : style->normal;
+      commands_.push_back(background);
+      push(commands_, r);
+      float left = 8;
+      if (resources_.contains(item.icon)) {
+        Command icon;
+        icon.type = CommandType::DrawSprite;
+        icon.resource = item.icon;
+        const float size = std::min(24.f, std::max(0.f, r.h - 4));
+        icon.rect = {r.x + 4, r.y + (r.h - size) / 2, size, size};
+        icon.sampler = SamplerMode::Linear;
+        commands_.push_back(icon);
+        left = size + 12;
+      }
+      Command text;
+      text.type = CommandType::DrawText;
+      text.text = item.text;
+      text.color = item.enabled ? style->text : Color(.5f, .5f, .5f, 1);
+      const auto caption =
+          std::find_if(contextCaptions_.begin(), contextCaptions_.end(),
+                       [&](const ContextCaption &c) {
+                         return c.text == item.text && c.font == contextFont_ &&
+                                sameColor(c.color, text.color);
+                       });
+      if (caption != contextCaptions_.end() &&
+          caption->texture != INVALID_TEXT) {
+        text.type = CommandType::DrawRasterText;
+        text.textTexture = caption->texture;
+      }
+      const float inset = std::max(0.f, (r.h - 20) * .5f);
+      text.rect = {r.x + left, r.y + inset,
+                   std::max(0.f, r.w - left - (item.children.empty() ? 8 : 22)),
+                   r.h - inset};
+      commands_.push_back(std::move(text));
+      if (!item.children.empty()) {
+        Command arrow;
+        arrow.type = CommandType::DrawLine;
+        arrow.color = item.enabled ? style->text : Color(.5f, .5f, .5f, 1);
+        arrow.rect = {r.x + r.w - 14, r.y + r.h / 2 - 4, 4, 4};
+        commands_.push_back(arrow);
+        arrow.rect = {r.x + r.w - 10, r.y + r.h / 2, -4, 4};
+        commands_.push_back(arrow);
+      }
+      pop(commands_);
+    }
+  }
+  pop(commands_);
 }
 void UIContext::emitComboPopup() {
   auto *combo = combos_.tryGet(openCombo_);
@@ -1482,13 +1985,15 @@ void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
               backgroundCommand(labelStyle, r, labelStyle->backgroundColor));
         if (l && !l->text.empty()) {
           Command t;
-          t.type = l->rasterizedText == INVALID_TEXT
+          t.type = l->fontAtlas != INVALID_FONT_ATLAS ||
+                           l->rasterizedText == INVALID_TEXT
                        ? CommandType::DrawText
                        : CommandType::DrawRasterText;
           t.rect = r;
           t.color = l->color;
           t.text = l->text;
           t.textTexture = l->rasterizedText;
+          t.fontAtlas = l->fontAtlas;
           commands_.push_back(std::move(t));
         }
         continue;
@@ -1509,6 +2014,7 @@ void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
             cmd.resource = image->resource;
             commands_.push_back(std::move(cmd));
           }
+          commands_.back().sampler = image->sampler;
         }
         continue;
       }
@@ -1568,7 +2074,11 @@ void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
             : pressed ? s->pressedResource
             : hovered ? s->hoverResource
             : focused ? s->focusedResource : ResourceId{};
-        if (stateResource.valid()) {
+        bg.hsv = !e->placement.enabled || disabledButton ? s->disabledHSV
+            : pressed ? s->pressedHSV
+            : hovered ? s->hoverHSV
+            : focused ? s->focusedHSV : std::optional<HSVFilter>{};
+        if (!bg.hsv && stateResource.valid()) {
           if (bg.type == CommandType::DrawSprite) bg.resource = stateResource;
           else bg.nineSlice.resource = stateResource;
         }
@@ -1621,6 +2131,14 @@ void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
             icon.rect = {r.x + (r.w - iconW) * .5f,
                          r.y + (r.h - iconH) * .5f, iconW, iconH};
             icon.grayscale = disabledButton;
+            if (s && s->iconColors) {
+              icon.grayscale = false;
+              icon.tint = disabledButton || !e->placement.enabled
+                  ? s->iconColors->disabled
+                  : pressed ? s->iconColors->pressed
+                  : hovered ? s->iconColors->hover
+                  : focused ? s->iconColors->focused : s->iconColors->normal;
+            }
             commands_.push_back(std::move(icon));
           }
         }
@@ -1682,6 +2200,13 @@ void UIContext::emitContainer(ContainerId id, Rect inherited, int depth) {
             t.textbox = {ref.index, ref.generation};
           else
             t.input = {ref.index, ref.generation};
+          t.autoFit = p->autoFit && !t.multiline;
+          t.fontAtlas = t.multiline ? INVALID_FONT_ATLAS : p->fontAtlas;
+          if (t.autoFit) {
+            const float padding = std::min(r.w, r.h) * .1f;
+            t.rect = {r.x + padding, r.y + padding,
+                      r.w - 2 * padding, r.h - 2 * padding};
+          }
           t.editable = focused;
           t.cursor = p->cursor;
           t.anchor = p->anchor;
@@ -1756,6 +2281,8 @@ void UIContext::buildRenderCommands() {
     emitContainer(v->rootContainer, viewport(viewportW_, viewportH_), 0);
   if (v && v->enabled)
     emitComboPopup();
+  if (v && v->enabled)
+    emitContextMenu();
   if (auto *hint = currentHint(); hint && hintOpacity_ > 0) {
     Command command;
     command.type = CommandType::DrawHint;
@@ -1773,8 +2300,8 @@ struct ResourceFrame {
   TextureId texture;
   Rect source;
 };
-// DuskGPU's grayscale API uses the renderer's current sampler. Keep UI artwork
-// crisp without changing the sampler used by text or the host application.
+// Filtered draws use the renderer's current sampler. Restore it afterward so
+// image-specific sampling does not affect text or the host application.
 class ScopedSamplerMode {
 public:
   ScopedSamplerMode(Renderer &renderer, SamplerMode mode)
@@ -1789,10 +2316,20 @@ private:
   Renderer &renderer_;
   SamplerMode previous_;
 };
-void drawGrayscaleNearest(Renderer &renderer, Target &target,
-                          const Texture &texture, Rect source, Rect destination) {
-  ScopedSamplerMode sampler(renderer, SamplerMode::Nearest);
-  renderer.drawGrayscale(target, texture, source, destination);
+void drawArtwork(Renderer &renderer, Target &target, const Texture &texture,
+                 Rect source, Rect destination, bool grayscale,
+                 const std::optional<HSVFilter> &hsv, SamplerMode samplerMode) {
+  if (hsv) {
+    ScopedSamplerMode sampler(renderer, samplerMode);
+    renderer.drawHSV(target, texture, source, destination, hsv->hueShift,
+                      hsv->saturation, hsv->brightness);
+  } else if (grayscale) {
+    ScopedSamplerMode sampler(renderer, samplerMode);
+    renderer.drawGrayscale(target, texture, source, destination);
+  } else {
+    renderer.drawTexture(target, texture, source, destination,
+                         samplerMode);
+  }
 }
 std::optional<ResourceFrame> resourceFrame(Renderer &renderer,
                                            const Resource &resource) {
@@ -1811,7 +2348,8 @@ std::optional<ResourceFrame> resourceFrame(Renderer &renderer,
   return ResourceFrame{resource.texture, resource.source};
 }
 void drawNine(Renderer &renderer, Target &target, TextureManager &textures,
-              const Resource &resource, Rect dst, NineSlice n, bool grayscale) {
+              const Resource &resource, Rect dst, NineSlice n, bool grayscale,
+              const std::optional<HSVFilter> &hsv, SamplerMode samplerMode) {
   auto frame = resourceFrame(renderer, resource);
   if (!frame)
     return;
@@ -1854,11 +2392,8 @@ void drawNine(Renderer &renderer, Target &target, TextureManager &textures,
         continue;
       Rect source{sx[x], sy[y], sx[x + 1] - sx[x], sy[y + 1] - sy[y]};
       Rect destination{dx[x], dy[y], dx[x + 1] - dx[x], dy[y + 1] - dy[y]};
-      if (grayscale)
-        drawGrayscaleNearest(renderer, target, *tex, source, destination);
-      else
-        renderer.drawTexture(target, *tex, source, destination,
-                             SamplerMode::Nearest);
+      drawArtwork(renderer, target, *tex, source, destination, grayscale, hsv,
+                   samplerMode);
     }
   }
 }
@@ -1874,7 +2409,8 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
     return !elements_.contains(cache.element);
   });
   auto cacheTextHits = [&](Input &input, const Command &command,
-                           float lineHeight) {
+                           float lineHeight, float glyphScale = 1,
+                           float offsetY = 0) {
     auto *element = elements_.tryGet(input.placement);
     if (!element)
       return;
@@ -1887,9 +2423,11 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
       it = std::prev(textHitCaches_.end());
       it->element = input.placement;
     }
-    if (it->stops.empty() || it->text != input.text || it->font != input.font) {
+    if (it->stops.empty() || it->text != input.text || it->font != input.font ||
+        it->fontAtlas != command.fontAtlas) {
       it->text = input.text;
       it->font = input.font;
+      it->fontAtlas = command.fontAtlas;
       it->stops.clear();
       it->stops.push_back({0, 0, 0});
       size_t row = 0, lineStart = 0;
@@ -1903,8 +2441,10 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
           lineStart = next;
           it->stops.push_back({next, row, 0});
         } else {
-          const float x = renderer.measureTextGlyphs(
-              std::string_view(it->text).substr(lineStart, next - lineStart)).w;
+          const auto prefix = std::string_view(it->text).substr(lineStart, next - lineStart);
+          const float x = command.fontAtlas == INVALID_FONT_ATLAS
+              ? renderer.measureTextGlyphs(prefix).w
+              : renderer.measureTextGlyphsFromAtlas(command.fontAtlas, prefix).w;
           it->stops.push_back({next, row, x});
         }
         at = next;
@@ -1912,6 +2452,9 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
     }
     it->elementRect = element->rect;
     it->textRect = command.rect;
+    it->textRect.y += offsetY / scaleY;
+    it->glyphScale = glyphScale;
+    it->autoFit = input.autoFit;
     it->scaleX = scaleX;
     it->scaleY = scaleY;
     it->scrollX = input.scrollX;
@@ -2016,6 +2559,14 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
       Rect textClip = intersect(current, c.rect);
       if (textClip.w <= 0 || textClip.h <= 0)
         continue;
+      if (c.fontAtlas != INVALID_FONT_ATLAS && !c.input.valid()) {
+        renderer.drawTextGlyphsFromAtlas(frame, target, c.fontAtlas, c.text,
+                                         float(std::lround(c.rect.x * scaleX)),
+                                         float(std::lround(c.rect.y * scaleY)),
+                                         scale(textClip), c.color);
+        target.scissor(scale(current));
+        continue;
+      }
       if (c.multiline) {
         auto *box = textboxes_.tryGet(c.textbox);
         if (!box)
@@ -2098,26 +2649,49 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
         }
         continue;
       }
+      const auto measure = [&](std::string_view text) {
+        return c.fontAtlas == INVALID_FONT_ATLAS
+            ? renderer.measureTextGlyphs(text)
+            : renderer.measureTextGlyphsFromAtlas(c.fontAtlas, text);
+      };
+      const Size textSize = measure(c.text);
+      const float lineHeight = std::max(1.f, measure("M").h);
+      Rect textBounds = scale(c.rect);
+      float glyphScale = 1, offsetY = 0;
+      if (c.autoFit) {
+        // Leave room for the caret, even when the complete value fills the field.
+        const float caretWidth = std::min(1.f, textBounds.w * .1f);
+        glyphScale = std::min((textBounds.w - caretWidth) / std::max(1.f, textSize.w),
+                              textBounds.h / std::max(lineHeight, textSize.h));
+        if (!std::isfinite(glyphScale) || glyphScale <= 0)
+          continue;
+        offsetY = (textBounds.h - lineHeight * glyphScale) * .5f;
+        textBounds.y += offsetY;
+      }
       const auto prefixWidth = [&](size_t bytes) {
-        return renderer
-            .measureTextGlyphs(std::string_view(c.text).substr(
-                0, std::min(bytes, c.text.size())))
-            .w;
+        return measure(std::string_view(c.text).substr(
+                0, std::min(bytes, c.text.size()))).w * glyphScale;
       };
       float scrollX = 0;
       if (auto *input = inputs_.tryGet(c.input)) {
-        const float available = c.rect.w * scaleX;
-        const float textWidth = renderer.measureTextGlyphs(c.text).w;
-        const float caret = c.placeholder ? 0 : prefixWidth(c.cursor);
-        const float maxScroll = std::max(0.f, textWidth - available + 1);
-        scrollX = std::clamp(input->scrollX, 0.f, maxScroll);
-        if (caret < scrollX)
-          scrollX = caret;
-        else if (caret - scrollX > available - 1)
-          scrollX = caret - std::max(0.f, available - 1);
-        input->scrollX = scrollX = std::clamp(scrollX, 0.f, maxScroll);
-        cacheTextHits(*input, c, 1);
+        if (c.autoFit) {
+          input->scrollX = 0;
+        } else {
+          const float available = c.rect.w * scaleX;
+          const float caret = c.placeholder ? 0 : prefixWidth(c.cursor);
+          const float maxScroll = std::max(0.f, textSize.w - available + 1);
+          scrollX = std::clamp(input->scrollX, 0.f, maxScroll);
+          if (caret < scrollX)
+            scrollX = caret;
+          else if (caret - scrollX > available - 1)
+            scrollX = caret - std::max(0.f, available - 1);
+          input->scrollX = scrollX = std::clamp(scrollX, 0.f, maxScroll);
+        }
+        cacheTextHits(*input, c, lineHeight, glyphScale, offsetY);
       }
+      const float selectionY = c.autoFit ? textBounds.y : textBounds.y + 3;
+      const float selectionHeight = c.autoFit ? lineHeight * glyphScale
+                                              : std::max(0.f, c.rect.h * scaleY - 6);
       if (c.editable && !c.placeholder && c.cursor != c.anchor) {
         float x0 = c.rect.x * scaleX +
                    prefixWidth(std::min(c.cursor, c.anchor)) - scrollX;
@@ -2125,31 +2699,42 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
                    prefixWidth(std::max(c.cursor, c.anchor)) - scrollX;
         target.scissor(scale(textClip));
         renderer.drawRect(target,
-                          {x0, c.rect.y * scaleY + 3, std::max(0.f, x1 - x0),
-                           std::max(0.f, c.rect.h * scaleY - 6)},
+                          {x0, selectionY, std::max(0.f, x1 - x0), selectionHeight},
                           Color(.22f, .44f, .68f, .8f));
         target.scissor(scale(current));
       }
-      Rect textBounds = scale(c.rect);
-      int textX = int(std::lround(textBounds.x - scrollX)),
-          textY = int(textBounds.y);
-      if (c.centered) {
-        Size textSize = renderer.measureTextGlyphs(c.text);
-        textX =
-            int(std::lround(textBounds.x + (textBounds.w - textSize.w) * .5f));
-        textY =
-            int(std::lround(textBounds.y + (textBounds.h - textSize.h) * .5f));
+      if (c.autoFit) {
+        ScopedSamplerMode sampler(renderer, SamplerMode::Linear);
+        target.scissor(scale(textClip));
+        const Rect destination{textBounds.x, textBounds.y,
+                               textSize.w * glyphScale, textSize.h * glyphScale};
+        if (c.fontAtlas == INVALID_FONT_ATLAS)
+          renderer.drawTextGlyphs(frame, target, c.text, destination, c.color);
+        else
+          renderer.drawTextGlyphsFromAtlas(frame, target, c.fontAtlas, c.text,
+                                           destination, c.color);
+        target.scissor(scale(current));
+      } else {
+        int textX = int(std::lround(textBounds.x - scrollX)),
+            textY = int(textBounds.y);
+        if (c.centered) {
+          textX = int(std::lround(textBounds.x + (textBounds.w - textSize.w) * .5f));
+          textY = int(std::lround(textBounds.y + (textBounds.h - textSize.h) * .5f));
+        }
+        if (c.fontAtlas == INVALID_FONT_ATLAS)
+          renderer.drawTextGlyphs(frame, target, c.text, textX, textY,
+                                  scale(textClip), c.color);
+        else
+          renderer.drawTextGlyphsFromAtlas(frame, target, c.fontAtlas, c.text,
+                                           float(textX), float(textY), scale(textClip), c.color);
       }
-      renderer.drawTextGlyphs(frame, target, c.text, textX, textY,
-                              scale(textClip), c.color);
       if (c.editable) {
         float x = c.rect.x * scaleX +
                   (c.placeholder ? 0 : prefixWidth(c.cursor)) - scrollX;
         target.scissor(scale(textClip));
-        renderer.drawRect(
-            target,
-            {x, c.rect.y * scaleY + 3, 1, std::max(0.f, c.rect.h * scaleY - 6)},
-            Color::white());
+        renderer.drawRect(target,
+                          {x, selectionY, std::min(1.f, textBounds.w), selectionHeight},
+                          Color::white());
         target.scissor(scale(current));
       }
       continue;
@@ -2165,7 +2750,8 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
       n.destRight *= scaleX;
       n.destTop *= scaleY;
       n.destBottom *= scaleY;
-      drawNine(renderer, target, textures, *res, scale(c.rect), n, c.grayscale);
+      drawNine(renderer, target, textures, *res, scale(c.rect), n, c.grayscale,
+                c.hsv, c.sampler);
       continue;
     }
     auto frame = resourceFrame(renderer, *res);
@@ -2176,11 +2762,13 @@ void UIContext::submitRenderCommands(Renderer &renderer, Frame &frame,
       Rect src = frame->source;
       if (src.w <= 0 || src.h <= 0)
         src = {0, 0, float(tex.getWidth()), float(tex.getHeight())};
-      if (c.grayscale)
-        drawGrayscaleNearest(renderer, target, tex, src, scale(c.rect));
-      else
-        renderer.drawTexture(target, tex, src, scale(c.rect),
-                             SamplerMode::Nearest);
+      if (c.tint && !c.grayscale && !c.hsv) {
+        ScopedSamplerMode sampler(renderer, c.sampler);
+        renderer.drawText(target, tex, src, scale(c.rect), *c.tint);
+      } else {
+        drawArtwork(renderer, target, tex, src, scale(c.rect), c.grayscale, c.hsv,
+                     c.sampler);
+      }
     } catch (...) {
     }
   }
@@ -2305,7 +2893,7 @@ ElementId UIContext::hintHitContainer(ContainerId id, float x, float y,
   return check(Layer::Inner);
 }
 UIContext::Hint *UIContext::currentHint() {
-  if (!mouseInside_ || captured_.valid() || resizing_.valid() || dragging_.valid() ||
+  if (contextMenuOpen() || !mouseInside_ || captured_.valid() || resizing_.valid() || dragging_.valid() ||
       comboOptionAt(lastMouseX_, lastMouseY_)) return nullptr;
   auto *view = views_.tryGet(active_);
   if (!view || !view->enabled) return nullptr;
@@ -2349,6 +2937,8 @@ ElementId UIContext::hitTest(float x, float y) {
   auto *v = views_.tryGet(active_);
   if (!v || !v->enabled)
     return {};
+  if (contextMenuOpen())
+    return contextLevelAt(x, y) ? attached(contextSource_) : ElementId{};
   if (comboOptionAt(x, y))
     return combos_.tryGet(openCombo_)->placement;
   return hitContainer(v->rootContainer, x, y, viewport(viewportW_, viewportH_),
@@ -2405,6 +2995,7 @@ UIContext::ResizeGrip UIContext::resizeGripAt(float x, float y) {
   return find(find, view->rootContainer, viewport(viewportW_, viewportH_), 0);
 }
 std::optional<SDL_SystemCursor> UIContext::resizeCursorAt(float x, float y) {
+  if (contextMenuOpen()) return std::nullopt;
   return cursorForEdges(resizeGripAt(x, y).edges);
 }
 void UIContext::setFocus(ElementId id, SDL_Window *window) {
@@ -2541,6 +3132,10 @@ size_t moveLine(std::string_view text, size_t cursor, int direction) {
 bool UIContext::processEvent(const SDL_Event &ev, SDL_Window *window) {
   if (window)
     lastWindow_ = window;
+  if (contextMenuOpen()) {
+    update();
+    if (contextMenuOpen() && contextMenuEvent(ev)) return true;
+  }
   if (ev.type == SDL_EVENT_WINDOW_MOUSE_LEAVE ||
       ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
     mouseInside_ = false;

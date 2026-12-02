@@ -96,6 +96,22 @@ Color color(const JsonValue &value, const std::string &where) {
       fail(where, "color channels must be between 0 and 1");
   return {values[0], values[1], values[2], values[3]};
 }
+HSVFilter hsvFilter(const JsonValue &value, const std::string &where) {
+  const auto &object = asObject(value, where);
+  checkKeys(object, {"type", "hueShift", "saturation", "brightness"}, where);
+  if (named(object, "type", where) != "hsv")
+    fail(where, "expected state filter type 'hsv'");
+  HSVFilter filter;
+  if (auto *hue = member(object, "hueShift"))
+    filter.hueShift = asFloat(*hue, where + ".hueShift");
+  if (auto *saturation = member(object, "saturation"))
+    filter.saturation = asFloat(*saturation, where + ".saturation");
+  if (auto *brightness = member(object, "brightness"))
+    filter.brightness = asFloat(*brightness, where + ".brightness");
+  if (filter.saturation < 0 || filter.brightness < 0)
+    fail(where, "saturation and brightness must be nonnegative");
+  return filter;
+}
 struct Builder {
   UIContext &ui;
   JsonLoadOptions options;
@@ -247,9 +263,24 @@ struct Builder {
         checkKeys(object,
                   {"type", "color", "sprite", "slice", "dest", "font",
                    "textColor", "states", "indicatorColor", "indicatorSprite",
-                   "markColor", "markSprite"},
+                   "markColor", "markSprite", "iconColors"},
                   where);
         Style result;
+        if (auto *icons = member(object, "iconColors")) {
+          if (category != "button") fail(where, "iconColors requires a button style");
+          result.iconColors.emplace();
+          const auto &colors = asObject(*icons, where + ".iconColors");
+          checkKeys(colors, {"normal", "hover", "pressed", "focused", "disabled"},
+                    where + ".iconColors");
+          for (const auto &[key, destination] :
+               {std::pair{"normal", &result.iconColors->normal},
+                {"hover", &result.iconColors->hover},
+                {"pressed", &result.iconColors->pressed},
+                {"focused", &result.iconColors->focused},
+                {"disabled", &result.iconColors->disabled}})
+            if (auto *value = member(colors, key))
+              *destination = color(*value, where + ".iconColors." + key);
+        }
         if (category != "checkbox" &&
             (member(object, "markColor") || member(object, "markSprite")))
           fail(where, "mark fields require a checkbox style");
@@ -367,19 +398,25 @@ struct Builder {
                      (type == "sprite" || type == "nine_slice")) {
             checkKeys(values, {"hover", "pressed", "focused", "disabled"},
                       where + ".states");
-            for (const auto &[key, destination] :
-                 {std::pair{"hover", &result.hoverResource},
-                  {"pressed", &result.pressedResource},
-                  {"focused", &result.focusedResource},
-                  {"disabled", &result.disabledResource}}) {
+            auto state = [&](const char *key, ResourceId &destination,
+                             std::optional<HSVFilter> &filter) {
               if (auto *value = member(values, key)) {
-                auto name = asString(*value, where + ".states." + key);
-                auto it = document.resources.find(name);
-                if (it == document.resources.end())
-                  fail(where + ".states." + key, "unknown sprite '" + name + "'");
-                *destination = it->second;
+                const auto location = where + ".states." + key;
+                if (value->object()) {
+                  filter = hsvFilter(*value, location);
+                } else {
+                  auto name = asString(*value, location);
+                  auto it = document.resources.find(name);
+                  if (it == document.resources.end())
+                    fail(location, "unknown sprite '" + name + "'");
+                  destination = it->second;
+                }
               }
-            }
+            };
+            state("hover", result.hoverResource, result.hoverHSV);
+            state("pressed", result.pressedResource, result.pressedHSV);
+            state("focused", result.focusedResource, result.focusedHSV);
+            state("disabled", result.disabledResource, result.disabledHSV);
           } else {
             fail(where, "states require a button sprite or a solid control style");
           }

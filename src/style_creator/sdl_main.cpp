@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -135,6 +136,7 @@ struct App {
   ComboId newCategoryCombo{}, typeCombo{}, spriteCombo{}, indicatorSpriteCombo{},
       fontCombo{}, glyphCombo{}, defaultFontCombo{};
   std::array<ComboId, 4> stateSpriteCombos{};
+  std::array<size_t, 4> standardStateChoices{}, hsvStateChoices{};
   std::vector<Property> properties;
   ContainerId propertyGroup{};
   float propertyGroupY = 0;
@@ -611,6 +613,16 @@ struct App {
     if (found == object(group->second).end()) return;
     auto *def = found->second.object();
     Style result;
+    if (auto it = def->find("iconColors"); it != def->end() && it->second.object()) {
+      result.iconColors.emplace();
+      for (const auto &[name, destination] :
+           {std::pair{"normal", &result.iconColors->normal},
+            {"hover", &result.iconColors->hover}, {"pressed", &result.iconColors->pressed},
+            {"focused", &result.iconColors->focused}, {"disabled", &result.iconColors->disabled}}) {
+        auto found = object(it->second).find(name);
+        if (found != object(it->second).end()) *destination = color(found->second);
+      }
+    }
     std::string type = string(*def, "type", "solid");
     if (type == "none") result.noBackground = true;
     else if (type == "solid") {
@@ -650,17 +662,24 @@ struct App {
         if (s.category == "button") {
           auto states = def->find("states");
           if (states != def->end() && states->second.object()) {
-            for (auto [name, destination] :
-                 {std::pair{"hover", &result.hoverResource},
-                  {"pressed", &result.pressedResource},
-                  {"focused", &result.focusedResource},
-                  {"disabled", &result.disabledResource}}) {
+            auto readState = [&](const char *name, ResourceId &destination,
+                                 std::optional<HSVFilter> &filter) {
               auto state = object(states->second).find(name);
-              if (state != object(states->second).end() && state->second.string()) {
+              if (state == object(states->second).end()) return;
+              if (state->second.object()) {
+                const auto &values = object(state->second);
+                filter = HSVFilter{float(number(values, "hueShift", 0)),
+                                   float(number(values, "saturation", 1)),
+                                   float(number(values, "brightness", 1))};
+              } else if (state->second.string()) {
                 auto sprite = document.resources.find(*state->second.string());
-                if (sprite != document.resources.end()) *destination = sprite->second;
+                if (sprite != document.resources.end()) destination = sprite->second;
               }
-            }
+            };
+            readState("hover", result.hoverResource, result.hoverHSV);
+            readState("pressed", result.pressedResource, result.pressedHSV);
+            readState("focused", result.focusedResource, result.focusedHSV);
+            readState("disabled", result.disabledResource, result.disabledHSV);
           }
         }
       }
@@ -760,6 +779,18 @@ struct App {
         property(parent, std::string("Text ") + "RGBA"[i], "textColor", i,
                  numeric(*c[i].number()), y);
     }
+    if (selected.category == "button") {
+      for (auto state : {"normal", "hover", "pressed", "focused", "disabled"}) {
+        auto c = *rgba(1,1,1,1).array();
+        if (auto it = def->find("iconColors"); it != def->end() && it->second.object()) {
+          auto found = object(it->second).find(state);
+          if (found != object(it->second).end()) c = *found->second.array();
+        }
+        for (int i = 0; i < 4; ++i, y += 40)
+          property(parent, std::string("Icon ") + state + " " + "RGBA"[i],
+                   std::string("iconColors.") + state, i, numeric(*c[i].number()), y);
+      }
+    }
     if (type == "solid" && (selected.category == "button" ||
                              selected.category == "input" || selected.category == "combo" ||
                              selected.category == "checkbox")) {
@@ -816,18 +847,36 @@ struct App {
         (type == "sprite" || type == "nine_slice")) {
       constexpr std::array states{"hover", "pressed", "focused", "disabled"};
       for (size_t i = 0; i < states.size(); ++i) {
-        std::string current;
+        const JsonValue *current = nullptr;
         if (auto it = def->find("states"); it != def->end() && it->second.object())
-          current = string(object(it->second), states[i]);
-        std::vector<std::string> choices{current.empty() ? "(standard)" : current};
-        if (!current.empty()) choices.push_back("(standard)");
+          if (auto state = object(it->second).find(states[i]);
+              state != object(it->second).end()) current = &state->second;
+        const bool hsv = current && current->object();
+        std::string sprite = current && current->string() ? *current->string() : "";
+        std::vector<std::string> choices;
+        if (hsv) choices.push_back("(HSV filter)");
+        else if (!sprite.empty()) choices.push_back(sprite);
+        standardStateChoices[i] = choices.size();
+        choices.push_back("(standard)");
+        hsvStateChoices[i] = hsv ? 0 : choices.size();
+        if (!hsv) choices.push_back("(HSV filter)");
         for (const auto &name : sortedKeys(sprites()))
-          if (name != current) choices.push_back(name);
+          if (name != sprite) choices.push_back(name);
         label(parent, states[i], 16, y, 108, 32);
         stateSpriteCombos[i] = combo(parent, choices,
                                      stateSpriteActionBase + uint32_t(i),
                                      128, y, 188, 34);
         y += 46;
+        if (hsv) {
+          propertyGroupCount = 0;
+          for (const auto *key : {"hueShift", "saturation", "brightness"}) {
+            property(parent, key, std::string("states.") + states[i] + "." + key,
+                     -1, numeric(number(object(*current), key,
+                                        std::string_view(key) == "hueShift" ? 0 : 1)), y);
+            y += 40;
+          }
+          propertyGroupCount = 0;
+        }
       }
     }
   }
@@ -1175,6 +1224,22 @@ struct App {
     auto *def = selectedDefinition();
     if (!in || !def) return;
     auto n = parseNumber(in->text);
+    if (prop.index == -1 && prop.key.starts_with("states.")) {
+      const auto separator = prop.key.find('.', 7);
+      const auto state = prop.key.substr(7, separator - 7);
+      const auto field = prop.key.substr(separator + 1);
+      if (!n || std::abs(*n) > std::numeric_limits<float>::max() ||
+          (field != "hueShift" && *n < 0)) {
+        status = "Use a finite hue shift or a nonnegative multiplier";
+        return;
+      }
+      auto &filter = object(object(def->at("states")).at(state));
+      filter[field] = value(*n);
+      makeStyle(selected);
+      dirty = true;
+      status = "Unsaved changes";
+      return;
+    }
     if (!n || *n < 0 || (prop.key == "color" || prop.key == "textColor" ||
           prop.key == "indicatorColor" || prop.key == "markColor" ||
           prop.key.starts_with("states.") ? *n > 1 : false)) {
@@ -1534,9 +1599,12 @@ struct App {
               it = d->emplace("states", JsonValue{JsonValue::Object{}}).first;
             auto &values = object(it->second);
             std::string chosen = c->items[c->selected];
-            bool hasCurrent = values.contains(states[index]);
-            if (c->selected == (hasCurrent ? 1u : 0u))
+            if (c->selected == standardStateChoices[index])
               values.erase(states[index]);
+            else if (c->selected == hsvStateChoices[index])
+              values[states[index]] = JsonValue{JsonValue::Object{
+                  {"type", value("hsv")}, {"hueShift", value(0.0)},
+                  {"saturation", value(1.0)}, {"brightness", value(1.0)}}};
             else values[states[index]] = value(chosen);
             if (values.empty()) d->erase("states");
             makeStyle(selected);

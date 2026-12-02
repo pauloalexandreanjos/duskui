@@ -29,4 +29,19 @@ Its background sprite and indicator appear only on the main control.
 
 For a nine-slice style, the preview shows the source sprite with orange slice guides above the styled component. The style creator draws the four guides directly with DuskGPU rectangles after DuskUI submits its commands, clipped to the source sprite preview; they are not UI containers. The guides move as you edit the `slice` values, and the component below uses the current `slice` and `dest` values.
 
-Sprite and nine-slice button styles require a Standard sprite. Hover, pressed, focused, and disabled can each select another imported sprite; leaving a state at `(standard)` uses the Standard sprite. Nine-slice states share the style's `slice` and `dest` values. In JSON, the Standard sprite is `sprite`, and optional state sprite names go in `states`, for example `"states": {"hover": "hoverSkin"}`.
+Sprite and nine-slice button styles require a Standard sprite. Hover, pressed,
+focused, and disabled can each select another imported sprite, `(HSV filter)`,
+or `(standard)` to use the Standard sprite unchanged. An HSV state exposes
+`hueShift` in degrees (including negative shifts), plus nonnegative `saturation`
+and `brightness` multipliers. Values above 1 increase saturation or brightness;
+0 saturation gives grayscale. The preview uses the same filters as the loaded
+application, and saving preserves filter objects alongside sprite-name states.
+Nine-slice states share the style's `slice` and `dest` values. In JSON, the
+Standard sprite is `sprite`, with optional states such as
+`"states": {"hover": {"type": "hsv", "hueShift": 120}, "pressed": "pressedSkin"}`.
+
+Button styles expose **Icon normal/hover/pressed/focused/disabled RGBA** fields.
+These multiply icon artwork without drawing a background; use white artwork
+for freely chosen colors. The editor saves the optional `iconColors` object.
+Styles without this object retain their original icon colors and disabled
+grayscale behavior.

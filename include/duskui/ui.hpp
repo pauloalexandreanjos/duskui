@@ -189,6 +189,14 @@ struct NineSlice {
   float left = 0, right = 0, top = 0, bottom = 0;
   float destLeft = 0, destRight = 0, destTop = 0, destBottom = 0;
 };
+struct HSVFilter {
+  float hueShift = 0, saturation = 1, brightness = 1;
+};
+struct ButtonIconColors {
+  Color normal = Color::white(), hover = Color::white(),
+        pressed = Color::white(), focused = Color::white(),
+        disabled = Color::white();
+};
 struct Style {
   BackgroundType backgroundType = BackgroundType::None;
   bool noBackground = false;
@@ -201,11 +209,14 @@ struct Style {
   Color checkboxMarkColor = Color::white();
   ResourceId checkboxMarkResource{};
   ResourceId hoverResource{}, pressedResource{}, focusedResource{}, disabledResource{};
+  // HSV overrides filter the main background resource instead of replacing it.
+  std::optional<HSVFilter> hoverHSV, pressedHSV, focusedHSV, disabledHSV;
   Color normal = Color(0.20f, 0.20f, 0.25f, 1),
         hover = Color(0.29f, 0.29f, 0.35f, 1),
         pressed = Color(0.12f, 0.12f, 0.16f, 1),
         focused = Color(0.25f, 0.30f, 0.40f, 1),
         disabled = Color(0.12f, 0.12f, 0.12f, 1), text = Color::white();
+  std::optional<ButtonIconColors> iconColors;
 };
 struct Resource {
   TextureId texture = INVALID_TEXTURE_ID;
@@ -218,6 +229,7 @@ struct Image {
   ResourceId resource{};
   StyleId style{};
   ElementId placement{};
+  SamplerMode sampler = SamplerMode::Linear;
 };
 struct Button {
   std::string text;
@@ -240,6 +252,7 @@ struct Checkbox {
 struct Label {
   std::string text;
   FontId font = INVALID_FONT;
+  FontAtlasId fontAtlas = INVALID_FONT_ATLAS;
   Color color = Color::white();
   StyleId style{};
   ElementId placement{};
@@ -250,13 +263,14 @@ struct Input {
   std::string text, composition, placeholder;
   uint32_t actionId = 0;
   FontId font = INVALID_FONT;
+  FontAtlasId fontAtlas = INVALID_FONT_ATLAS;
   size_t cursor = 0, anchor = 0, maxBytes = 1024;
   // Text offsets in target pixels, updated while rendering.
   float scrollX = 0;
   float scrollY = 0;
   StyleId style{};
   ElementId placement{};
-  bool readOnly = false;
+  bool readOnly = false, autoFit = false;
 };
 // A textbox has the same editable state as an input, in a separate typed pool.
 using Textbox = Input;
@@ -278,12 +292,27 @@ enum class UIEventType : uint8_t {
   FocusGained,
   FocusLost,
   Submit,
-  CloseRequested
+  CloseRequested,
+  ContextMenuSelected
 };
 struct UIEvent {
   UIEventType type;
   ComponentRef source;
   uint32_t actionId = 0;
+  uint64_t contextId = 0;
+};
+struct ContextMenuItem {
+  std::string text;
+  uint32_t actionId = 0;
+  bool enabled = true;
+  std::vector<ContextMenuItem> children;
+  std::optional<uint64_t> contextId;
+  ResourceId icon{};
+};
+struct ContextMenuStyle {
+  float width = 220, rowHeight = 32;
+  StyleId style{};
+  FontId font = INVALID_FONT;
 };
 enum class CommandType : uint8_t {
   PushClip,
@@ -298,6 +327,8 @@ enum class CommandType : uint8_t {
 };
 struct Command {
   CommandType type = CommandType::DrawRect;
+  FontAtlasId fontAtlas = INVALID_FONT_ATLAS;
+  SamplerMode sampler = SamplerMode::Linear;
   // For DrawLine, rect.x/y is the start and rect.x+w/y+h is the end.
   Rect rect{}, source{};
   Color color = Color::white();
@@ -305,11 +336,13 @@ struct Command {
   InputId input{};
   TextboxId textbox{};
   NineSlice nineSlice{};
+  std::optional<HSVFilter> hsv;
+  std::optional<Color> tint;
   TextId textTexture = INVALID_TEXT;
   std::string text;
   size_t cursor = 0, anchor = 0;
   bool editable = false, multiline = false, placeholder = false, grayscale = false,
-       centered = false;
+       centered = false, autoFit = false;
 };
 enum Dirty : uint8_t { Clean = 0, Layout = 1, Visual = 2, InputDirty = 4 };
 inline constexpr float HintDelaySeconds = .5f, HintFadeSeconds = .2f;
@@ -337,6 +370,7 @@ public:
   ImageId createImage(ResourceId resource);
   StyleId createStyle(Style style = {});
   ResourceId createResource(TextureId texture, Rect source);
+  bool setResource(ResourceId resource, TextureId texture, Rect source);
   ResourceId createSpriteResource(const Sprite &sprite,
                                   std::string_view animation);
   bool setStyle(StyleId, Style);
@@ -419,8 +453,13 @@ public:
   bool setScrollbarStyles(ContainerId, StyleId track, StyleId thumb);
   bool setLabelStyle(LabelId, StyleId);
   bool setImageStyle(ImageId, StyleId);
+  bool setImageSampler(ImageId, SamplerMode);
   bool setInputStyle(InputId, StyleId);
   bool setInputFont(InputId, FontId);
+  // The renderer owns the atlas; INVALID_FONT_ATLAS restores the default.
+  bool setInputFontAtlas(InputId, FontAtlasId);
+  // Uniformly fit the full value into the field, including padding and caret.
+  bool setInputAutoFit(InputId, bool enabled);
   bool setTextboxStyle(TextboxId, StyleId);
   bool setTextboxFont(TextboxId, FontId);
   bool setComboStyle(ComboId, StyleId);
@@ -429,6 +468,8 @@ public:
   bool setLabelText(LabelId, std::string);
   bool setLabelColor(LabelId, Color);
   bool setLabelFont(LabelId, FontId);
+  // The application owns the atlas. INVALID_FONT_ATLAS restores normal text.
+  bool setLabelFontAtlas(LabelId, FontAtlasId);
   bool setInputText(InputId, std::string);
   bool setTextboxText(TextboxId, std::string);
   void setViewport(float width, float height);
@@ -438,6 +479,15 @@ public:
   void buildRenderCommands();
   void submitRenderCommands(Renderer &, Frame &, Target &, TextureManager &);
   bool processEvent(const SDL_Event &, SDL_Window *window = nullptr);
+  // Call on a right-button press (or any application-defined trigger).
+  // Selection emits ContextMenuSelected with the supplied source/contextId.
+  bool openContextMenu(float x, float y, std::vector<ContextMenuItem> items,
+                       ComponentRef source = {}, uint64_t contextId = 0,
+                       ContextMenuStyle style = {});
+  void closeContextMenu();
+  bool contextMenuOpen() const { return !contextItems_.empty(); }
+  Rect contextMenuRect(size_t level = 0) const;
+  size_t contextMenuDepth() const { return contextLevels_.size(); }
   ElementId hitTest(float x, float y);
   std::optional<SDL_SystemCursor> resizeCursorAt(float x, float y);
   std::vector<UIEvent> drainEvents();
@@ -468,6 +518,7 @@ private:
   };
   ResizeGrip resizeGripAt(float x, float y);
   void setResizeCursor(std::optional<SDL_SystemCursor> cursor);
+  void refreshResizeCursor();
   bool valid(ComponentRef) const;
   Input *editable(ComponentRef);
   size_t textCursorAt(ElementId, float x, float y) const;
@@ -479,6 +530,15 @@ private:
   void layoutContainer(ContainerId, Rect, Rect, int depth);
   void emitContainer(ContainerId, Rect, int depth);
   void emitComboPopup();
+  void emitContextMenu();
+  bool contextSourceAvailable(ComponentRef) const;
+  bool contextMenuEvent(const SDL_Event &);
+  const std::vector<ContextMenuItem> &contextLevelItems(size_t) const;
+  size_t contextVisibleRows(size_t level = 0) const;
+  std::optional<size_t> contextLevelAt(float x, float y) const;
+  std::optional<size_t> contextOptionAt(float x, float y, size_t level) const;
+  void openContextSubmenu(size_t level, size_t index);
+  void selectContextOption(size_t level, size_t index);
   size_t comboVisibleRows(ComboId) const;
   Rect comboPopupRect(ComboId) const;
   std::optional<size_t> comboOptionAt(float x, float y) const;
@@ -520,6 +580,24 @@ private:
   ElementId focused_{}, hovered_{}, captured_{};
   ComboId openCombo_{};
   std::optional<size_t> hoveredOption_, pressedOption_;
+  std::vector<ContextMenuItem> contextItems_;
+  ContextMenuStyle contextStyle_{};
+  ComponentRef contextSource_{};
+  uint64_t contextId_ = 0;
+  struct ContextLevel {
+    size_t parentItem = 0, first = 0;
+    std::optional<size_t> highlighted, pressed;
+  };
+  float contextX_ = 0, contextY_ = 0;
+  std::vector<ContextLevel> contextLevels_;
+  struct ContextCaption {
+    std::string text;
+    FontId font = INVALID_FONT;
+    Color color = Color::white();
+    TextId texture = INVALID_TEXT;
+  };
+  std::vector<ContextCaption> contextCaptions_;
+  FontId contextFont_ = INVALID_FONT;
   ContainerId resizing_{};
   ContainerId dragging_{};
   uint8_t resizeEdges_ = 0;
@@ -547,10 +625,12 @@ private:
   struct TextHitCache {
     ElementId element{};
     FontId font = INVALID_FONT;
+    FontAtlasId fontAtlas = INVALID_FONT_ATLAS;
     std::string text;
     Rect elementRect{}, textRect{};
     float scaleX = 1, scaleY = 1, scrollX = 0, scrollY = 0,
-          lineHeight = 1;
+          lineHeight = 1, glyphScale = 1;
+    bool autoFit = false;
     std::vector<TextHitStop> stops;
   };
   std::vector<TextHitCache> textHitCaches_;
