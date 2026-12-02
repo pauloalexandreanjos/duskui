@@ -5,21 +5,22 @@
 ## DuskGPU dependency
 
 CMake uses the DuskGPU checkout in `external/duskgpu` and links its public
-`DuskGPU::DuskGPU` target. SDL3, SDL3_image, SDL3_ttf, FFmpeg development libraries,
-and `glslc` are required by that dependency.
+`DuskGPU::DuskGPU` target. DuskGPU is available at
+[github.com/pauloalexandreanjos/duskgpu](https://github.com/pauloalexandreanjos/duskgpu).
+The build expects its checkout in `external/duskgpu`. DuskUI's pinned root
+`vcpkg.json` supplies SDL3, SDL3_image, SDL3_ttf, and FFmpeg using the same
+dependencies as DuskGPU. `vcpkg-configuration.json` registers DuskGPU's SDL
+overlay for Wayland decorations. Set `VCPKG_ROOT` to a bootstrapped vcpkg
+checkout; CMake 3.21 or newer, Ninja, and `glslc` are also required. See the
+[README](../README.md#requirements) for setup and Linux prerequisites.
 
-Hint fading requires the `Renderer::drawText(..., Color tint)` overload. The
-bundled checkout has this small renderer extension applied. Because `external/`
-is ignored by DuskUI's Git repository, the change is also saved in
-[duskgpu-text-tint.patch](../patches/duskgpu-text-tint.patch). After replacing the
-dependency with a checkout that lacks the overload, apply it from the DuskUI root:
-
-```sh
-git -C external/duskgpu apply ../../patches/duskgpu-text-tint.patch
-```
-
-The extension reuses DuskGPU's glyph tint pipeline and needs no shader changes
-or additional text textures.
+When embedding DuskUI, configure the host with the vcpkg toolchain, copy the
+root manifest dependencies into the host's manifest, and register
+`path/to/duskui/external/duskgpu/vcpkg/ports` in the host's `overlay-ports`.
+vcpkg does not install nested manifests. Demos and the style creator default
+to off in subdirectory builds. Tests also default to off unless the host
+sets `BUILD_TESTING=ON`; that setting builds both DuskUI and DuskGPU tests
+and requires `gtest` in the host manifest.
 
 ## Frame loop
 
@@ -255,11 +256,11 @@ Create a combo with `createCombo(items, actionId, visibleLines)`. The third argu
 
 ## Demos
 
-Build with `cmake -S . -B build -G Ninja` and `cmake --build build`. Run from any working directory; asset and shader paths are compiled into the demos. The targets are `duskui_basic_window`, `duskui_scrollable_inventory`, `duskui_multiple_views`, `duskui_alignment_gallery`, and `duskui_input_demo`. The default `duskui_demo` runs BasicWindow. The demos require a working SDL3 GPU backend. The window demos open their example window from the centered MainMenu button; the top-left Gameplay button switches views, and the top-right Main Menu button returns. Gameplay's Open Components Window button opens a draggable, resizable example with a container, buttons, labels, an input, a combo, and an image. The Input Demo shows a multiline textbox, a checkbox, and a solid button with `assets/icon.webp` as its icon. Run core and DuskGPU tests with `ctest --test-dir build --output-on-failure`.
+Build with `cmake --preset vcpkg` and `cmake --build --preset vcpkg` (or use `vcpkg-release` for Release). Executables are in `build/vcpkg` or `build/vcpkg-release`. Run from any working directory; asset and shader paths are compiled into the demos. The targets are `duskui_basic_window`, `duskui_scrollable_inventory`, `duskui_multiple_views`, `duskui_alignment_gallery`, and `duskui_input_demo`. The default `duskui_demo` runs BasicWindow. The demos require a working SDL3 GPU backend. The window demos open their example window from the centered MainMenu button; the top-left Gameplay button switches views, and the top-right Main Menu button returns. Gameplay's Open Components Window button opens a draggable, resizable example with a container, buttons, labels, an input, a combo, and an image. The Input Demo shows a multiline textbox, a checkbox, and a solid button with `assets/icon.webp` as its icon. Run core and DuskGPU tests with `ctest --preset vcpkg`.
 
 Gameplay's Open Scroll Window button opens a second draggable, resizable window with twelve labeled entries and repeated copies of the gameplay image. Scroll the window's content with the mouse wheel; its title and close button stay fixed. Image positions vary each time the window is opened.
 
-Configure with `-DCMAKE_BUILD_TYPE=Debug` to define `SHOW_DEBUG_OUTLINES` for DuskUI. Containers then show a red outline around their inner content area, and draggable containers show a green outline around their drag handle. Release builds omit the outline drawing code.
+The `vcpkg` preset selects `-DCMAKE_BUILD_TYPE=Debug` to define `SHOW_DEBUG_OUTLINES` for DuskUI. Containers then show a red outline around their inner content area, and draggable containers show a green outline around their drag handle. Release builds omit the outline drawing code.
 
 ## Updating texture resources
 

@@ -227,7 +227,8 @@ static void rendererIntegrationTest() {
     expect(23, 15, Color(.9375f, .9375f, .9375f)); // Disabled animated sprite icon.
     expect(35, 3, Color(1, 0, 0)); // Nine-slice images honor the nearest override.
     expect(36, 3, Color(0, 0, 1));
-    expect(0, 35, Color(.25f, 0, 0, .5f)); // Tint RGB and alpha blend together.
+    // Stay inside the viewport border, which has a debug container outline.
+    expect(1, 35, Color(.25f, 0, 0, .5f)); // Tint RGB and alpha blend together.
     expect(7, 35, Color(0, 0, .5f, .5f));
     expect(8, 35, Color(1, 0, 0)); // Untinted drawing remains unaffected.
     expect(15, 35, Color(0, 0, 1));
@@ -246,7 +247,7 @@ static void rendererIntegrationTest() {
                              c.blue() * alpha, alpha);
         // Include corners, edges, and center so every nine-slice patch is read.
         for (int dy : {0, 4, 7})
-          for (int dx : {0, 8, 15})
+          for (int dx : {1, 8, 14})
             expect(int(i * 16) + dx, y + dy, blended);
       }
     SDL_UnmapGPUTransferBuffer(device, download);

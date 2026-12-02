@@ -37,10 +37,15 @@ For current behavior, check the public headers, implementation, and tests. If a 
 
 ## Build and verification
 
+Set `VCPKG_ROOT` to a bootstrapped vcpkg checkout and keep DuskGPU in
+`external/duskgpu`. The root manifest pins its dependencies and the vcpkg
+configuration reuses DuskGPU's SDL overlay. See `README.md` for native
+prerequisites. Use `vcpkg-release` for Release builds.
+
 ```sh
-cmake -S . -B build -G Ninja
-cmake --build build
-ctest --test-dir build --output-on-failure
+cmake --preset vcpkg
+cmake --build --preset vcpkg
+ctest --preset vcpkg
 ```
 
-`tests/ui_tests.cpp` uses assertions. Its core checks can run without a GPU display; GPU integration checks skip when no backend is available. The SDL demos and `build/duskui_style_creator` need a working SDL3 GPU backend for visual checks. Demo targets include `duskui_demo`, `duskui_basic_window`, `duskui_scrollable_inventory`, `duskui_multiple_views`, `duskui_alignment_gallery`, and `duskui_input_demo`. For a focused change, build the affected target and run the relevant core tests; use the full build and CTest run for integration changes. Report any checks that could not run.
+`tests/ui_tests.cpp` uses assertions. Its core checks can run without a GPU display; GPU integration checks skip when no backend is available. The SDL demos and `build/vcpkg/duskui_style_creator` need a working SDL3 GPU backend for visual checks. Demo targets include `duskui_demo`, `duskui_basic_window`, `duskui_scrollable_inventory`, `duskui_multiple_views`, `duskui_alignment_gallery`, and `duskui_input_demo`. For a focused change, build the affected target and run the relevant core tests; use the full build and CTest run for integration changes. Report any checks that could not run.
